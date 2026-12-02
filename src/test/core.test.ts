@@ -161,3 +161,16 @@ test("legacy services read v1 and v2 connector credentials bound to their docume
   })).toString("base64url");
   assert.deepEqual(decryptCredentials(v1, key, context), { username: "a", password: "b" });
 });
+
+test("legacy services read secrets from the APP_SECRETS bundle by name", async () => {
+  const { appSecret, appSecretKeys, optionalAppSecret } = await import("../app-secrets.js");
+  const complete = Object.fromEntries(appSecretKeys.map((key) => [key, `v-${key}`]));
+  assert.equal(appSecret("DASHBOARD_TOKEN", { APP_SECRETS: JSON.stringify(complete) }), "v-DASHBOARD_TOKEN");
+  assert.throws(
+    () => appSecret("GEMINI_API_KEY", { APP_SECRETS: JSON.stringify({ ...complete, DEEPGRAM_API_KEY: "" }) }),
+    /DEEPGRAM_API_KEY/,
+  );
+  assert.equal(appSecret("GEMINI_API_KEY", { GEMINI_API_KEY: " local " }), "local");
+  assert.throws(() => appSecret("GEMINI_API_KEY", {}), /GEMINI_API_KEY/);
+  assert.equal(optionalAppSecret("DASHBOARD_TOKEN", {}), undefined);
+});

@@ -1,3 +1,4 @@
+import { appSecretsParam } from "./app-secrets.js";
 import {
   onDocumentCreated,
   onDocumentUpdated,
@@ -21,8 +22,6 @@ import {
   googleConnectorClientSecret,
   microsoftConnectorClientId,
   microsoftConnectorClientSecret,
-  qdrantApiKey,
-  qdrantUrl,
 } from "./router.js";
 import { projectOdorikCallContext } from "./connectors/odorik.js";
 import { deliverApprovalNotifications } from "./chat/deliver.js";
@@ -147,7 +146,7 @@ export const syncKnowledgeIndex = onDocumentWritten(
     maxInstances: 5,
     retry: true,
     serviceAccount: runtimeServiceAccount,
-    secrets: [geminiApiKey, qdrantApiKey, qdrantUrl],
+    secrets: [appSecretsParam],
   },
   async (event) => {
     const after = event.data?.after;
@@ -272,15 +271,7 @@ export const recoverScheduledWork = onSchedule(
     maxInstances: 1,
     retryCount: 0,
     serviceAccount: runtimeServiceAccount,
-    secrets: [
-      connectorCredentialKey,
-      geminiApiKey,
-      qdrantApiKey,
-      qdrantUrl,
-      googleConnectorClientSecret,
-      microsoftConnectorClientSecret,
-      githubAppPrivateKey,
-    ],
+    secrets: [appSecretsParam, connectorCredentialKey],
   },
   async () => runScheduledTasks([
     {
@@ -380,12 +371,7 @@ export const syncScheduledSources = onSchedule(
     maxInstances: 1,
     retryCount: 0,
     serviceAccount: runtimeServiceAccount,
-    secrets: [
-      connectorCredentialKey,
-      googleConnectorClientSecret,
-      microsoftConnectorClientSecret,
-      githubAppPrivateKey,
-    ],
+    secrets: [appSecretsParam, connectorCredentialKey],
   },
   async () => runScheduledTasks([
     {
@@ -445,10 +431,7 @@ export const runScheduledMaintenance = onSchedule(
     maxInstances: 1,
     retryCount: 0,
     serviceAccount: runtimeServiceAccount,
-    secrets: [
-      connectorCredentialKey,
-      microsoftConnectorClientSecret,
-    ],
+    secrets: [appSecretsParam, connectorCredentialKey],
   },
   async () => {
     const tasks: ScheduledTask[] = [{

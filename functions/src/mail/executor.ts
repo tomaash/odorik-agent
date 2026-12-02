@@ -1,3 +1,4 @@
+import { appSecret } from "../app-secrets.js";
 import { Timestamp } from "firebase-admin/firestore";
 import { defineSecret, defineString } from "firebase-functions/params";
 
@@ -29,7 +30,7 @@ export type MailDraftExecutor = (
 ) => Promise<MailDraftCreatedResult>;
 
 const googleConnectorClientId = defineString("GOOGLE_CONNECTOR_CLIENT_ID");
-const googleConnectorClientSecret = defineSecret("GOOGLE_CONNECTOR_CLIENT_SECRET");
+const googleConnectorClientSecret = appSecret("GOOGLE_CONNECTOR_CLIENT_SECRET");
 const connectorCredentialKey = defineSecret("CONNECTOR_CREDENTIAL_KEY");
 
 /** Stable domain for Message-IDs we mint so provider lookup can use rfc822msgid. */

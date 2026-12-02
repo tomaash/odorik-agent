@@ -1,5 +1,5 @@
+import { appSecret, appSecretsParam } from "./app-secrets.js";
 import { FieldValue } from "firebase-admin/firestore";
-import { defineSecret } from "firebase-functions/params";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { onRequest } from "firebase-functions/v2/https";
 import { db } from "./firestore.js";
@@ -15,7 +15,7 @@ import { githubConfigurationFromEnvironment } from "./connectors/github.js";
 import { githubAppPrivateKey } from "./router.js";
 import { requestLabeledCodingImplementationApproval } from "./coding/proposal.js";
 
-export const githubWebhookSecret = defineSecret("GITHUB_WEBHOOK_SECRET");
+export const githubWebhookSecret = appSecret("GITHUB_WEBHOOK_SECRET");
 
 const runtimeServiceAccount = "odorik-crm@odorik-tx-260720-c58d.iam.gserviceaccount.com";
 
@@ -31,7 +31,7 @@ export const githubWebhook = onRequest(
     minInstances: 0,
     maxInstances: 5,
     serviceAccount: runtimeServiceAccount,
-    secrets: [githubWebhookSecret],
+    secrets: [appSecretsParam],
     cors: false,
   },
   async (request, response) => {
@@ -71,7 +71,7 @@ export const processGitHubWebhook = onDocumentCreated(
     maxInstances: 5,
     retry: true,
     serviceAccount: runtimeServiceAccount,
-    secrets: [githubAppPrivateKey],
+    secrets: [appSecretsParam],
   },
   async (event) => {
     const deliveryRef = event.data?.ref;

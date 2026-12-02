@@ -1,3 +1,4 @@
+import { appSecretsParam } from "./app-secrets.js";
 import { onRequest } from "firebase-functions/v2/https";
 import { Resend } from "resend";
 import { resendApiKey } from "./teams.js";
@@ -19,7 +20,7 @@ export const sendPartnerForm = onRequest(
     memory: "256MiB",
     maxInstances: 3,
     serviceAccount: runtimeServiceAccount,
-    secrets: [resendApiKey],
+    secrets: [appSecretsParam],
     cors: true,
   },
   async (request, response) => {

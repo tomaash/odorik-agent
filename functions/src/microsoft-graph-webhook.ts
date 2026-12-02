@@ -1,3 +1,4 @@
+import { appSecretsParam } from "./app-secrets.js";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { onRequest } from "firebase-functions/v2/https";
 
@@ -54,10 +55,7 @@ export const processMicrosoftGraphWebhook = onDocumentCreated(
     maxInstances: 3,
     retry: true,
     serviceAccount: runtimeServiceAccount,
-    secrets: [
-      connectorCredentialKey,
-      microsoftConnectorClientSecret,
-    ],
+    secrets: [appSecretsParam, connectorCredentialKey],
   },
   async (event) => processMicrosoftGraphNotification({
     notificationId: event.params.notificationId,

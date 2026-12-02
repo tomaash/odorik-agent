@@ -1,4 +1,5 @@
-import { defineSecret, defineString } from "firebase-functions/params";
+import { appSecret, appSecretsParam } from "./app-secrets.js";
+import { defineString } from "firebase-functions/params";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onRequest } from "firebase-functions/v2/https";
 
@@ -19,15 +20,11 @@ import { productionAppOrigin } from "./connectors/google-oauth-return.js";
 import {
   connectorCredentialKey,
   geminiApiKey,
-  googleConnectorClientSecret,
-  microsoftConnectorClientSecret,
-  qdrantApiKey,
-  qdrantUrl,
 } from "./router.js";
 import { sha256Hex } from "./hash.js";
 
 export const microsoftTeamsBotClientId = defineString("MICROSOFT_TEAMS_BOT_CLIENT_ID");
-export const microsoftTeamsBotClientSecret = defineSecret("MICROSOFT_TEAMS_BOT_CLIENT_SECRET");
+export const microsoftTeamsBotClientSecret = appSecret("MICROSOFT_TEAMS_BOT_CLIENT_SECRET");
 export const microsoftTeamsBotTenantId = defineString("MICROSOFT_TEAMS_BOT_TENANT_ID");
 const runtimeServiceAccount = "odorik-crm@odorik-tx-260720-c58d.iam.gserviceaccount.com";
 
@@ -80,7 +77,7 @@ export const microsoftTeamsWebhook = onRequest(
     minInstances: 0,
     maxInstances: 5,
     serviceAccount: runtimeServiceAccount,
-    secrets: [microsoftTeamsBotClientSecret],
+    secrets: [appSecretsParam],
     cors: false,
   },
   async (request, response) => {
@@ -117,8 +114,7 @@ export const processMicrosoftTeamsDm = onDocumentCreated(
     maxInstances: 3,
     retry: true,
     serviceAccount: runtimeServiceAccount,
-    secrets: [microsoftTeamsBotClientSecret,
-      connectorCredentialKey, geminiApiKey, qdrantApiKey, qdrantUrl],
+    secrets: [appSecretsParam, connectorCredentialKey],
   },
   async (event) => {
     const result = await drainMicrosoftTeamsConversation({
@@ -144,10 +140,7 @@ export const processMicrosoftTeamsApproval = onDocumentCreated(
     maxInstances: 5,
     retry: false,
     serviceAccount: runtimeServiceAccount,
-    secrets: [microsoftTeamsBotClientSecret,
-      connectorCredentialKey, geminiApiKey, qdrantApiKey, qdrantUrl,
-      googleConnectorClientSecret,
-      microsoftConnectorClientSecret],
+    secrets: [appSecretsParam, connectorCredentialKey],
   },
   async (event) => {
     try {
@@ -179,7 +172,7 @@ export const syncMicrosoftTeamsApprovalDecision = onDocumentUpdated(
     maxInstances: 5,
     retry: false,
     serviceAccount: runtimeServiceAccount,
-    secrets: [microsoftTeamsBotClientSecret],
+    secrets: [appSecretsParam],
   },
   async (event) => {
     const before = event.data?.before.data() || {};

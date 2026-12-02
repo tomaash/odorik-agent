@@ -1,3 +1,4 @@
+import { readGitHubPrivateKey } from "./app-secrets.js";
 import { execFile } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -102,7 +103,7 @@ export async function runDispatcher(): Promise<void> {
     runId = spec.runId;
     if (runId !== expectedRunId) throw new Error("Dispatch run ID does not match the environment");
     await publish("packaging", "packaging", "Refetching canonical GitHub issue and repository");
-    const privateKey = await readFile(required("GITHUB_PRIVATE_KEY_PATH"), "utf8");
+    const privateKey = await readGitHubPrivateKey();
     const source = await canonicalCodingSource({
       installationId: spec.github.installationId,
       repositoryId: spec.github.repositoryId,

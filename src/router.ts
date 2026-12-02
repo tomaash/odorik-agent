@@ -1,3 +1,4 @@
+import { optionalAppSecret } from "./app-secrets.js";
 import { initTRPC, TRPCError } from "@trpc/server";
 import type { CreateFastifyContextOptions } from "@trpc/server/adapters/fastify";
 import { z } from "zod";
@@ -19,7 +20,7 @@ export function createContext({ req }: CreateFastifyContextOptions): Context {
 const t = initTRPC.context<Context>().create();
 
 const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
-  const expected = process.env.DASHBOARD_TOKEN;
+  const expected = optionalAppSecret("DASHBOARD_TOKEN");
   if (!expected || !secureEquals(ctx.dashboardToken, expected)) {
     throw new TRPCError({ code: "UNAUTHORIZED", message: "Invalid dashboard token" });
   }

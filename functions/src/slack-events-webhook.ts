@@ -1,4 +1,4 @@
-import { defineSecret } from "firebase-functions/params";
+import { appSecret, appSecretsParam } from "./app-secrets.js";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onRequest } from "firebase-functions/v2/https";
 
@@ -23,13 +23,9 @@ import { productionAppOrigin } from "./connectors/google-oauth-return.js";
 import {
   connectorCredentialKey,
   geminiApiKey,
-  googleConnectorClientSecret,
-  microsoftConnectorClientSecret,
-  qdrantApiKey,
-  qdrantUrl,
 } from "./router.js";
 
-export const slackSigningSecret = defineSecret("SLACK_SIGNING_SECRET");
+export const slackSigningSecret = appSecret("SLACK_SIGNING_SECRET");
 const runtimeServiceAccount = "odorik-crm@odorik-tx-260720-c58d.iam.gserviceaccount.com";
 
 function header(value: string | string[] | undefined): string | undefined {
@@ -44,7 +40,7 @@ export const slackEventsWebhook = onRequest(
     minInstances: 0,
     maxInstances: 5,
     serviceAccount: runtimeServiceAccount,
-    secrets: [slackSigningSecret],
+    secrets: [appSecretsParam],
     cors: false,
   },
   async (request, response) => {
@@ -97,7 +93,7 @@ export const slackInteractionsWebhook = onRequest(
     minInstances: 0,
     maxInstances: 5,
     serviceAccount: runtimeServiceAccount,
-    secrets: [slackSigningSecret, connectorCredentialKey],
+    secrets: [appSecretsParam, connectorCredentialKey],
     cors: false,
   },
   async (request, response) => {
@@ -175,7 +171,7 @@ export const processSlackDm = onDocumentCreated(
     maxInstances: 3,
     retry: true,
     serviceAccount: runtimeServiceAccount,
-    secrets: [connectorCredentialKey, geminiApiKey, qdrantApiKey, qdrantUrl],
+    secrets: [appSecretsParam, connectorCredentialKey],
   },
   async (event) => {
     const result = await drainSlackConversation({
@@ -201,14 +197,7 @@ export const processSlackApproval = onDocumentCreated(
     maxInstances: 5,
     retry: false,
     serviceAccount: runtimeServiceAccount,
-    secrets: [
-      connectorCredentialKey,
-      geminiApiKey,
-      qdrantApiKey,
-      qdrantUrl,
-      googleConnectorClientSecret,
-      microsoftConnectorClientSecret,
-    ],
+    secrets: [appSecretsParam, connectorCredentialKey],
   },
   async (event) => {
     try {

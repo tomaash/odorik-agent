@@ -3,11 +3,6 @@ set -euo pipefail
 
 source infra/project.env
 
-: "${DASHBOARD_TOKEN:?Set DASHBOARD_TOKEN}"
-: "${ODORIK_UPLOAD_USER:?Set ODORIK_UPLOAD_USER}"
-: "${ODORIK_UPLOAD_PASSWORD:?Set ODORIK_UPLOAD_PASSWORD}"
-: "${DEEPGRAM_API_KEY:?Set DEEPGRAM_API_KEY}"
-
 TRANSCRIPTION_PROVIDER="${TRANSCRIPTION_PROVIDER:-gemini}"
 GEMINI_TRANSCRIPTION_MODEL="${GEMINI_TRANSCRIPTION_MODEL:-gemini-3.5-transcribe}"
 if [[ "$TRANSCRIPTION_PROVIDER" != "gemini" && "$TRANSCRIPTION_PROVIDER" != "deepgram" ]]; then
@@ -15,89 +10,29 @@ if [[ "$TRANSCRIPTION_PROVIDER" != "gemini" && "$TRANSCRIPTION_PROVIDER" != "dee
   exit 1
 fi
 
-ODORIK_UPLOAD_CREDENTIALS_JSON="$(
-  ODORIK_UPLOAD_USER="$ODORIK_UPLOAD_USER" \
-  ODORIK_UPLOAD_PASSWORD="$ODORIK_UPLOAD_PASSWORD" \
-  node -e 'process.stdout.write(JSON.stringify({username: process.env.ODORIK_UPLOAD_USER, password: process.env.ODORIK_UPLOAD_PASSWORD}))'
-)"
-
-# The Gemini key lives in GEMINI_API_KEY, owned by the Functions deploy
-# (`firebase functions:secrets:set GEMINI_API_KEY`). This script only reads it,
-# so it must not upsert a value here: a mismatched value would rotate the secret
-# and destroy the version that deployed functions are pinned to.
-if ! gcloud secrets describe GEMINI_API_KEY --project="$PROJECT_ID" >/dev/null 2>&1; then
-  echo "GEMINI_API_KEY does not exist. Set it with 'firebase functions:secrets:set GEMINI_API_KEY' first." >&2
+# Developer secrets (GEMINI_API_KEY, DEEPGRAM_API_KEY, DASHBOARD_TOKEN, ...) live in
+# the one JSON secret APP_SECRETS, managed with infra/app-secrets.py. This script
+# only reads it: it never writes secret values. Odorik upload credentials are
+# client data, encrypted per connection in Firestore.
+if ! gcloud secrets describe APP_SECRETS --project="$PROJECT_ID" >/dev/null 2>&1; then
+  echo "APP_SECRETS does not exist. Create it with 'python3 infra/app-secrets.py bootstrap' first." >&2
+  exit 1
+fi
+if ! gcloud secrets describe CONNECTOR_CREDENTIAL_KEY --project="$PROJECT_ID" >/dev/null 2>&1; then
+  echo "CONNECTOR_CREDENTIAL_KEY does not exist; odorik-ingest cannot verify uploads without it." >&2
   exit 1
 fi
 
 IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$ARTIFACT_REPOSITORY/app:$(date -u +%Y%m%d%H%M%S)"
 
-# Every active secret version is billed monthly, so only add a version when the
-# value actually changed, and destroy the superseded ones. Disabling is not
-# enough: disabled versions stay billable until they are destroyed.
-upsert_secret() {
-  local name="$1"
-  local value="$2"
-  if ! gcloud secrets describe "$name" --project="$PROJECT_ID" >/dev/null 2>&1; then
-    gcloud secrets create "$name" --replication-policy=automatic --project="$PROJECT_ID"
-  else
-    local current
-    current="$(gcloud secrets versions access latest --secret="$name" --project="$PROJECT_ID" 2>/dev/null || true)"
-    if [[ "$current" == "$value" ]]; then
-      echo "$name unchanged; keeping the current version."
-      return 0
-    fi
-  fi
-  local new_version
-  new_version="$(printf '%s' "$value" | gcloud secrets versions add "$name" \
-    --data-file=- --format='value(name)' --project="$PROJECT_ID")"
-  destroy_superseded_versions "$name" "$new_version"
-}
-
-destroy_superseded_versions() {
-  local name="$1"
-  local keep="$2"
-  local version
-  while IFS= read -r version; do
-    [[ -n "$version" && "$version" != "$keep" ]] || continue
-    gcloud secrets versions destroy "$version" \
-      --secret="$name" \
-      --quiet \
-      --project="$PROJECT_ID" >/dev/null
-    echo "Destroyed superseded $name version $version."
-  done < <(gcloud secrets versions list "$name" \
-    --filter='state!=DESTROYED' \
-    --format='value(name)' \
-    --project="$PROJECT_ID")
-}
-
-upsert_secret dashboard-token "$DASHBOARD_TOKEN"
-upsert_secret odorik-upload-credentials "$ODORIK_UPLOAD_CREDENTIALS_JSON"
-upsert_secret DEEPGRAM_API_KEY "$DEEPGRAM_API_KEY"
-if [[ -n "${CONNECTOR_CREDENTIAL_KEY:-}" ]]; then
-  upsert_secret CONNECTOR_CREDENTIAL_KEY "$CONNECTOR_CREDENTIAL_KEY"
-fi
-
-gcloud secrets add-iam-policy-binding dashboard-token \
-  --member="serviceAccount:odorik-api@$PROJECT_ID.iam.gserviceaccount.com" \
-  --role=roles/secretmanager.secretAccessor \
-  --project="$PROJECT_ID" >/dev/null
-gcloud secrets add-iam-policy-binding odorik-upload-credentials \
-  --member="serviceAccount:odorik-ingest@$PROJECT_ID.iam.gserviceaccount.com" \
-  --role=roles/secretmanager.secretAccessor \
-  --project="$PROJECT_ID" >/dev/null
-if gcloud secrets describe CONNECTOR_CREDENTIAL_KEY --project="$PROJECT_ID" >/dev/null 2>&1; then
-  gcloud secrets add-iam-policy-binding CONNECTOR_CREDENTIAL_KEY \
-    --member="serviceAccount:odorik-ingest@$PROJECT_ID.iam.gserviceaccount.com" \
+for account in odorik-api odorik-processor; do
+  gcloud secrets add-iam-policy-binding APP_SECRETS \
+    --member="serviceAccount:$account@$PROJECT_ID.iam.gserviceaccount.com" \
     --role=roles/secretmanager.secretAccessor \
     --project="$PROJECT_ID" >/dev/null
-fi
-gcloud secrets add-iam-policy-binding GEMINI_API_KEY \
-  --member="serviceAccount:odorik-processor@$PROJECT_ID.iam.gserviceaccount.com" \
-  --role=roles/secretmanager.secretAccessor \
-  --project="$PROJECT_ID" >/dev/null
-gcloud secrets add-iam-policy-binding DEEPGRAM_API_KEY \
-  --member="serviceAccount:odorik-processor@$PROJECT_ID.iam.gserviceaccount.com" \
+done
+gcloud secrets add-iam-policy-binding CONNECTOR_CREDENTIAL_KEY \
+  --member="serviceAccount:odorik-ingest@$PROJECT_ID.iam.gserviceaccount.com" \
   --role=roles/secretmanager.secretAccessor \
   --project="$PROJECT_ID" >/dev/null
 
@@ -113,7 +48,7 @@ gcloud run deploy odorik-api \
   --region="$REGION" \
   --service-account="odorik-api@$PROJECT_ID.iam.gserviceaccount.com" \
   --set-env-vars="$COMMON_ENV" \
-  --set-secrets="DASHBOARD_TOKEN=dashboard-token:latest" \
+  --set-secrets="APP_SECRETS=APP_SECRETS:latest" \
   --allow-unauthenticated \
   --min=0 \
   --max=3 \
@@ -127,7 +62,7 @@ gcloud run deploy odorik-ingest \
   --region="$REGION" \
   --service-account="odorik-ingest@$PROJECT_ID.iam.gserviceaccount.com" \
   --set-env-vars="$COMMON_ENV,RECORDINGS_BUCKET=$RECORDINGS_BUCKET" \
-  --set-secrets="ODORIK_UPLOAD_CREDENTIALS=odorik-upload-credentials:latest,CONNECTOR_CREDENTIAL_KEY=CONNECTOR_CREDENTIAL_KEY:latest" \
+  --set-secrets="CONNECTOR_CREDENTIAL_KEY=CONNECTOR_CREDENTIAL_KEY:latest" \
   --allow-unauthenticated \
   --min=0 \
   --max=3 \
@@ -142,7 +77,7 @@ gcloud run deploy odorik-processor \
   --region="$REGION" \
   --service-account="odorik-processor@$PROJECT_ID.iam.gserviceaccount.com" \
   --set-env-vars="$PROCESSOR_ENV" \
-  --set-secrets="GEMINI_API_KEY=GEMINI_API_KEY:latest,DEEPGRAM_API_KEY=DEEPGRAM_API_KEY:latest" \
+  --set-secrets="APP_SECRETS=APP_SECRETS:latest" \
   --no-allow-unauthenticated \
   --min=0 \
   --max=3 \

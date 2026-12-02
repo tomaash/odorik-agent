@@ -8,7 +8,6 @@ fi
 
 : "${PROJECT_ID:?Set PROJECT_ID or create infra/project.env}"
 
-GITHUB_APP_PRIVATE_KEY_SECRET="${GITHUB_APP_PRIVATE_KEY_SECRET:-GITHUB_APP_PRIVATE_KEY}"
 CONTROL_PLANE_SERVICE_ACCOUNT="${CONTROL_PLANE_SERVICE_ACCOUNT:-odorik-crm@${PROJECT_ID}.iam.gserviceaccount.com}"
 PEM_PATH="${1:-}"
 
@@ -39,26 +38,12 @@ fi
 openssl pkey -in "$PEM_PATH" -check -noout >/dev/null
 chmod 0600 "$PEM_PATH"
 
-if gcloud secrets describe "$GITHUB_APP_PRIVATE_KEY_SECRET" \
-  --project="$PROJECT_ID" >/dev/null 2>&1; then
-  gcloud secrets versions add "$GITHUB_APP_PRIVATE_KEY_SECRET" \
-    --data-file="$PEM_PATH" \
-    --project="$PROJECT_ID" >/dev/null
-else
-  gcloud secrets create "$GITHUB_APP_PRIVATE_KEY_SECRET" \
-    --replication-policy=automatic \
-    --labels=provider=github,credential=app-private-key \
-    --data-file="$PEM_PATH" \
-    --project="$PROJECT_ID" >/dev/null
-fi
+# The private key is one key of the APP_SECRETS bundle (docs/SECRETS_AUDIT.md).
+python3 infra/app-secrets.py set GITHUB_APP_PRIVATE_KEY --file "$PEM_PATH"
+python3 infra/app-secrets.py grant "$CONTROL_PLANE_SERVICE_ACCOUNT"
 
-gcloud secrets add-iam-policy-binding "$GITHUB_APP_PRIVATE_KEY_SECRET" \
-  --member="serviceAccount:$CONTROL_PLANE_SERVICE_ACCOUNT" \
-  --role=roles/secretmanager.secretAccessor \
-  --project="$PROJECT_ID" >/dev/null
-
-echo "GitHub App private key stored in Secret Manager."
-echo "SECRET=$GITHUB_APP_PRIVATE_KEY_SECRET"
-echo "CONSUMER=$CONTROL_PLANE_SERVICE_ACCOUNT"
+echo "GitHub App private key stored as APP_SECRETS.GITHUB_APP_PRIVATE_KEY."
+echo "CONSUMERS=$CONTROL_PLANE_SERVICE_ACCOUNT, erik-coding-dispatcher (bootstrap-coding-dispatcher.sh)"
+echo "Redeploy functions and the coding dispatcher so they pick up the new APP_SECRETS version."
 echo "Required GitHub App repository permissions: Contents=Read and write, Issues=Read-only, Pull requests=Read and write, Metadata=Read-only."
 echo "Observer tokens are downscoped to read-only; publisher tokens are restricted to one approved repository."

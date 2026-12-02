@@ -1,20 +1,8 @@
+import { appSecretsParam } from "./app-secrets.js";
 import { createHTTPHandler } from "@trpc/server/adapters/standalone";
 import { onRequest } from "firebase-functions/v2/https";
-import {
-  appRouter,
-  connectorCredentialKey,
-  geminiApiKey,
-  githubAppPrivateKey,
-  googleConnectorClientSecret,
-  microsoftConnectorClientSecret,
-  qdrantApiKey,
-  qdrantUrl,
-} from "./router.js";
+import { appRouter, connectorCredentialKey } from "./router.js";
 import { createContext } from "./trpc.js";
-import { resendApiKey } from "./teams.js";
-import {
-  slackConnectorClientSecret,
-} from "./connectors/slack-oauth.js";
 
 const handler = createHTTPHandler({ router: appRouter, createContext });
 const runtimeServiceAccount = "odorik-crm@odorik-tx-260720-c58d.iam.gserviceaccount.com";
@@ -27,17 +15,7 @@ export const api = onRequest(
     minInstances: 0,
     maxInstances: 3,
     serviceAccount: runtimeServiceAccount,
-    secrets: [
-      geminiApiKey,
-      qdrantApiKey,
-      qdrantUrl,
-      connectorCredentialKey,
-      googleConnectorClientSecret,
-      microsoftConnectorClientSecret,
-      slackConnectorClientSecret,
-      githubAppPrivateKey,
-      resendApiKey,
-    ],
+    secrets: [appSecretsParam, connectorCredentialKey],
     cors: true,
   },
   (request, response) => {

@@ -1,10 +1,10 @@
+import { appSecret } from "./app-secrets.js";
 import { FieldValue } from "@google-cloud/firestore";
 import Fastify from "fastify";
 import { loadAudioObject } from "./audio-store.js";
 import {
   geminiModel,
   port,
-  requiredEnv,
   transcriptionProvider,
 } from "./config.js";
 import { db } from "./firestore.js";
@@ -86,21 +86,19 @@ server.post("/events/storage", async (request, reply) => {
       ? await transcribeAudioWithGemini({
           audio,
           mimeType,
-          apiKey: requiredEnv("GEMINI_API_KEY"),
+          apiKey: appSecret("GEMINI_API_KEY"),
         })
       : await transcribeAudioWithDeepgram({
           audio,
           mimeType,
-          ...(process.env.DEEPGRAM_API_KEY
-            ? { deepgramApiKey: process.env.DEEPGRAM_API_KEY }
-            : {}),
+          deepgramApiKey: appSecret("DEEPGRAM_API_KEY"),
         });
     const sttDurationMs = Date.now() - transcriptionStartedAt;
 
     const summaryResult = await summarizeTranscriptWithGemini({
       transcript: sttResult.transcript,
       segments: sttResult.segments,
-      apiKey: requiredEnv("GEMINI_API_KEY"),
+      apiKey: appSecret("GEMINI_API_KEY"),
     });
 
     await callRef.set(

@@ -1,3 +1,4 @@
+import { bundledAppSecrets, type AppSecrets } from "../app-secrets.js";
 import { createHash } from "node:crypto";
 import {
   chunkRecord,
@@ -545,9 +546,15 @@ export class QdrantRequiredSearch implements KnowledgeSearch {
 
 export function qdrantConfigurationFromEnvironment(
   environment: NodeJS.ProcessEnv = process.env,
+  bundle: Pick<AppSecrets, "QDRANT_URL" | "QDRANT_API_KEY"> | null = environment === process.env
+    ? bundledAppSecrets()
+    : null,
 ): { url: string; apiKey: string } | null {
-  const url = environment.QDRANT_URL?.trim() || environment.QDRANT_CLUSTER_URL?.trim();
-  const apiKey = environment.QDRANT_API_KEY?.trim();
+  // Plain env vars win (local CLIs); deployed functions read the APP_SECRETS bundle.
+  const url = environment.QDRANT_URL?.trim()
+    || environment.QDRANT_CLUSTER_URL?.trim()
+    || bundle?.QDRANT_URL;
+  const apiKey = environment.QDRANT_API_KEY?.trim() || bundle?.QDRANT_API_KEY;
   return url && apiKey ? { url, apiKey } : null;
 }
 

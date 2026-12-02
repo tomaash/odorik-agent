@@ -1,4 +1,4 @@
-import { requiredEnv } from "./config.js";
+import { appSecret } from "./app-secrets.js";
 import type { SpeechTranscriptionResult } from "./transcription.js";
 
 export type DeepgramTranscriptionResult = SpeechTranscriptionResult;
@@ -8,10 +8,7 @@ export async function transcribeAudioWithDeepgram(input: {
   mimeType: string;
   deepgramApiKey?: string;
 }): Promise<DeepgramTranscriptionResult> {
-  const apiKey =
-    input.deepgramApiKey ||
-    process.env.DEEPGRAM_API_KEY ||
-    requiredEnv("DEEPGRAM_API_KEY");
+  const apiKey = input.deepgramApiKey || appSecret("DEEPGRAM_API_KEY");
 
   const url =
     "https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&diarize=true&detect_language=true&punctuate=true";

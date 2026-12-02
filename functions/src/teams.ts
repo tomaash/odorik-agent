@@ -1,6 +1,6 @@
+import { appSecret } from "./app-secrets.js";
 import { randomBytes } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { defineSecret } from "firebase-functions/params";
 import { TRPCError } from "@trpc/server";
 import { Resend } from "resend";
 import { db, jsonSafe } from "./firestore.js";
@@ -14,7 +14,7 @@ import {
 } from "./invitation-token.js";
 import { registrationStatus, type TeamRole } from "./tenancy.js";
 
-export const resendApiKey = defineSecret("RESEND_API_KEY");
+export const resendApiKey = appSecret("RESEND_API_KEY");
 
 const invitationLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 const maximumPendingInvitations = 20;

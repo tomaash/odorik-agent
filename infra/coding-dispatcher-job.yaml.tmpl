@@ -30,21 +30,21 @@ spec:
                   value: __CODING_SIGNER_SERVICE_ACCOUNT__
                 - name: GITHUB_CLIENT_ID
                   value: __GITHUB_CLIENT_ID__
-                - name: GITHUB_PRIVATE_KEY_PATH
-                  value: /secrets/github/private-key.pem
+                - name: APP_SECRETS_PATH
+                  value: /secrets/app/app-secrets.json
               resources:
                 limits:
                   cpu: "1"
                   memory: 1Gi
               volumeMounts:
-                - name: github-app-private-key
-                  mountPath: /secrets/github
+                - name: app-secrets
+                  mountPath: /secrets/app
                   readOnly: true
           volumes:
-            - name: github-app-private-key
+            - name: app-secrets
               secret:
-                secretName: GITHUB_APP_PRIVATE_KEY
+                secretName: APP_SECRETS
                 items:
                   - key: latest
-                    path: private-key.pem
+                    path: app-secrets.json
                     mode: 0400

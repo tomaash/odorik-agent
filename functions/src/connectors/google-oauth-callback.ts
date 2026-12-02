@@ -1,3 +1,4 @@
+import { appSecretsParam } from "../app-secrets.js";
 import { onRequest } from "firebase-functions/v2/https";
 import { db } from "../firestore.js";
 import { sha256Hex } from "../hash.js";
@@ -19,10 +20,7 @@ export const googleOAuthCallback = onRequest(
     memory: "256MiB",
     maxInstances: 3,
     serviceAccount: runtimeServiceAccount,
-    secrets: [
-      connectorCredentialKey,
-      googleConnectorClientSecret,
-    ],
+    secrets: [appSecretsParam, connectorCredentialKey],
   },
   async (request, response) => {
     const code = typeof request.query.code === "string" ? request.query.code : "";

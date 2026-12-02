@@ -1,3 +1,4 @@
+import { readGitHubPrivateKey } from "./app-secrets.js";
 import { execFile } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -104,7 +105,7 @@ export async function runPublisher(): Promise<void> {
     if (resultSha !== spec.git.resultSha) throw new Error("Result bundle does not match expected result SHA");
     await git(["merge-base", "--is-ancestor", spec.git.baseSha, resultSha], { cwd: repository });
 
-    const privateKey = await readFile(required("GITHUB_PRIVATE_KEY_PATH"), "utf8");
+    const privateKey = await readGitHubPrivateKey();
     const token = await githubPublishingToken({
       installationId: spec.github.installationId,
       repositoryId: spec.github.repositoryId,

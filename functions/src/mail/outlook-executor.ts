@@ -1,3 +1,4 @@
+import { appSecret } from "../app-secrets.js";
 import { Timestamp } from "firebase-admin/firestore";
 import { defineSecret, defineString } from "firebase-functions/params";
 
@@ -16,7 +17,7 @@ import {
 } from "./executor.js";
 
 const microsoftClientId = defineString("MICROSOFT_CONNECTOR_CLIENT_ID");
-const microsoftClientSecret = defineSecret("MICROSOFT_CONNECTOR_CLIENT_SECRET");
+const microsoftClientSecret = appSecret("MICROSOFT_CONNECTOR_CLIENT_SECRET");
 const connectorCredentialKey = defineSecret("CONNECTOR_CREDENTIAL_KEY");
 
 export const erikOutlookDraftPropertyId =

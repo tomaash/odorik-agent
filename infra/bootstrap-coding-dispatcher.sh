@@ -32,7 +32,7 @@ fi
 
 DISPATCHER_SECRET_BINDING_READY=false
 for _ in {1..10}; do
-  if gcloud secrets add-iam-policy-binding GITHUB_APP_PRIVATE_KEY \
+  if gcloud secrets add-iam-policy-binding APP_SECRETS \
     --member="serviceAccount:$DISPATCHER_SERVICE_ACCOUNT" \
     --role=roles/secretmanager.secretAccessor \
     --project="$PROJECT_ID" >/dev/null 2>&1; then
@@ -42,7 +42,7 @@ for _ in {1..10}; do
   sleep 2
 done
 if [[ "$DISPATCHER_SECRET_BINDING_READY" != true ]]; then
-  echo "The dispatcher was created, but its GitHub secret binding did not become ready." >&2
+  echo "The dispatcher was created, but its APP_SECRETS binding did not become ready." >&2
   exit 1
 fi
 

@@ -1,3 +1,4 @@
+import { appSecret } from "./app-secrets.js";
 import { primaryAgentModel } from "./agent/gemini.js";
 import { randomBytes } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
@@ -185,17 +186,15 @@ import {
 } from "./coding/proposal.js";
 import { inspectGitHubPublication } from "./coding/github-recovery.js";
 
-export const geminiApiKey = defineSecret("GEMINI_API_KEY");
-export const qdrantApiKey = defineSecret("QDRANT_API_KEY");
-export const qdrantUrl = defineSecret("QDRANT_URL");
+export const geminiApiKey = appSecret("GEMINI_API_KEY");
 export const connectorCredentialKey = defineSecret("CONNECTOR_CREDENTIAL_KEY");
 
 export const googleConnectorClientId = defineString("GOOGLE_CONNECTOR_CLIENT_ID");
-export const googleConnectorClientSecret = defineSecret("GOOGLE_CONNECTOR_CLIENT_SECRET");
+export const googleConnectorClientSecret = appSecret("GOOGLE_CONNECTOR_CLIENT_SECRET");
 export const microsoftConnectorClientId = defineString("MICROSOFT_CONNECTOR_CLIENT_ID");
-export const microsoftConnectorClientSecret = defineSecret("MICROSOFT_CONNECTOR_CLIENT_SECRET");
+export const microsoftConnectorClientSecret = appSecret("MICROSOFT_CONNECTOR_CLIENT_SECRET");
 export const microsoftTeamsAppId = defineString("MICROSOFT_TEAMS_APP_ID");
-export const githubAppPrivateKey = defineSecret("GITHUB_APP_PRIVATE_KEY");
+export const githubAppPrivateKey = appSecret("GITHUB_APP_PRIVATE_KEY");
 const executeGrokAuthJob = createCloudRunGrokAuthJobExecutor();
 const codingArtifacts = new GoogleCodingArtifactStore();
 
