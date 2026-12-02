@@ -1,5 +1,77 @@
 # Secret Manager audit and consolidation plan
 
+## Current policy (decided 2026-12-02)
+
+This supersedes the per-vendor separation argued in section D below.
+
+**Secret Manager holds only developer/platform secrets.** Anything a client
+company provides through the app is client data, not a platform secret: it is
+stored encrypted on that company's connection document in Firestore
+(`credentialCiphertext`, AES-256-GCM, key `CONNECTOR_CREDENTIAL_KEY`). That
+already applied to Google, Microsoft, Slack and Odorik connections; it now also
+covers:
+
+- the **Grok subscription session** (formerly the global `grok-subscription-auth`
+  secret plus a `grokSubscriptionSecrets/grok-subscription-auth` owner lock that
+  tied it to the first company). Each company now connects its own
+  subscription; the session lives on
+  `companies/{id}/connections/grok_subscription`. The `erik-grok-auth` job reads
+  and writes it; the coding runner, which executes untrusted repository code,
+  never gets Firestore or the key and instead receives a per-run copy through a
+  short-lived signed URL that is deleted once it reports in;
+- the **legacy Odorik upload credential** (formerly `odorik-upload-credentials`),
+  now an ordinary encrypted credential on the legacy connection with the same
+  username/password, so the phone configuration did not change.
+
+**Developer secrets are one JSON secret, `APP_SECRETS`**, with these keys:
+`GEMINI_API_KEY`, `DEEPGRAM_API_KEY`, `QDRANT_API_KEY`, `QDRANT_URL`,
+`RESEND_API_KEY`, `GOOGLE_CONNECTOR_CLIENT_SECRET`,
+`MICROSOFT_CONNECTOR_CLIENT_SECRET`, `MICROSOFT_TEAMS_BOT_CLIENT_SECRET`,
+`SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`, `GITHUB_APP_PRIVATE_KEY`,
+`GITHUB_WEBHOOK_SECRET`, `DASHBOARD_TOKEN`. Functions read it with
+`defineJsonSecret` through `functions/src/app-secrets.ts`, which validates that
+every key is a non-empty string and names the missing ones; the legacy Cloud
+Run services use `src/app-secrets.ts`, and the coding dispatcher mounts it as a
+file. `infra/app-secrets.py` builds, updates and grants it without printing
+values.
+
+Why this replaces section D: the parts of this app do not hide secrets from
+each other — they are one product, deployed by the same people from the same
+repository, and the Functions `api` service already mounted nearly all of them.
+Section D's blast-radius argument assumed consumers that should be isolated
+from one another; in practice there are none worth the cost of 13 separately
+versioned, separately granted and separately pinned secrets. One bundle means
+one grant per service account, one version to pin and prune, and one place to
+look. The accepted trade-off: every consumer of `APP_SECRETS` can read every
+key (including the coding dispatcher), and rotating any one vendor key adds a
+version of the whole bundle (followed by a functions redeploy, since Firebase
+pins versions).
+
+Two lines are not crossed:
+
+- **`CONNECTOR_CREDENTIAL_KEY` stays its own secret.** It encrypts client data;
+  rotating it is a data migration (re-encrypt every ciphertext), not a value
+  swap, and it must never be pruned. The v2 credential envelope records a key
+  id (`kid`) so a future rotation can tell which ciphertexts still use the old
+  key, and binds each ciphertext to its document path (AAD) so it cannot be
+  replayed into another company's or connection's document.
+- **The coding runner holds no secret.** It runs untrusted code with internet
+  egress; it gets only its run's Grok session, by signed URL.
+
+`SLACK_BOT_TOKEN` was dropped: it was unused, since each workspace's bot token
+comes from Slack OAuth and is stored encrypted on its connection.
+
+Target state: **two secrets** in this project, `APP_SECRETS` and
+`CONNECTOR_CREDENTIAL_KEY`. Superseded versions are destroyed monthly by
+`.github/workflows/prune-secrets.yml` (`infra/prune-secret-versions.sh`), which
+scans every Cloud Run region in every project of the billing account, keeps
+every referenced version and never touches the encryption-key secrets.
+
+---
+
+The rest of this document is the history that led here.
+
+
 Project `odorik-tx-260720-c58d`, audited 2026-08-02.
 
 **Production update, 2026-09-02:** the remaining consolidation is complete.
@@ -116,7 +188,10 @@ one new version instead of two.
 
 **Saves 1 version.**
 
-## D. Deliberately *not* bundled
+## D. Deliberately *not* bundled — superseded 2026-12-02
+
+*Superseded by the current policy at the top of this document: all developer
+secrets are now bundled into `APP_SECRETS`. Kept for the record.*
 
 `GEMINI_API_KEY`, `QDRANT_API_KEY` and `QDRANT_URL` have an identical consumer set
 (api, recoverknowledgeindexdeliveries, syncknowledgeindex), so they look like an

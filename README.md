@@ -75,27 +75,30 @@ Ports: Auth `9099`, Firestore `8085`, Functions `5001`, Hosting `5005`,
 Emulator UI `4041`, Vite `5173`.
 
 **Optional secrets** for full feature parity — create gitignored
-`functions/.secret.local` (one `NAME=value` per line):
+`functions/.secret.local` (one `NAME=value` per line). Developer secrets are
+one JSON secret, `APP_SECRETS`, written on a single line; every key must be a
+non-empty string (use a placeholder such as `"unused"` for features you do not
+exercise — the functions refuse a bundle with a missing key):
 
 ```text
-GEMINI_API_KEY=...
-QDRANT_URL=...
-QDRANT_API_KEY=...
+APP_SECRETS={"GEMINI_API_KEY":"...","DEEPGRAM_API_KEY":"unused","QDRANT_API_KEY":"...","QDRANT_URL":"https://...","RESEND_API_KEY":"...","GOOGLE_CONNECTOR_CLIENT_SECRET":"...","MICROSOFT_CONNECTOR_CLIENT_SECRET":"...","MICROSOFT_TEAMS_BOT_CLIENT_SECRET":"...","SLACK_CLIENT_SECRET":"...","SLACK_SIGNING_SECRET":"...","GITHUB_APP_PRIVATE_KEY":"-----BEGIN ...","GITHUB_WEBHOOK_SECRET":"...","DASHBOARD_TOKEN":"unused"}
 CONNECTOR_CREDENTIAL_KEY=...   # base64 of 32 random bytes
-GOOGLE_CONNECTOR_CLIENT_ID=...
-GOOGLE_CONNECTOR_CLIENT_SECRET=...
-MICROSOFT_CONNECTOR_CLIENT_ID=...
-MICROSOFT_CONNECTOR_CLIENT_SECRET=...
-MICROSOFT_TEAMS_APP_ID=...             # Teams application ID used for install deep links
-MICROSOFT_TEAMS_BOT_CLIENT_ID=...       # Teams bot / Entra application ID
-MICROSOFT_TEAMS_BOT_CLIENT_SECRET=...   # Teams bot client secret
-MICROSOFT_TEAMS_BOT_TENANT_ID=...       # single work/school tenant for this bot
-SLACK_CLIENT_ID=...
-SLACK_CLIENT_SECRET=...
-SLACK_SIGNING_SECRET=...       # verifies Slack Events and Block Kit interactions
-RESEND_API_KEY=...
-# GITHUB_APP_PRIVATE_KEY=...
 ```
+
+Public identifiers are ordinary parameters (`functions/.env.local`):
+`GOOGLE_CONNECTOR_CLIENT_ID`, `MICROSOFT_CONNECTOR_CLIENT_ID`,
+`MICROSOFT_TEAMS_APP_ID` (Teams install deep links),
+`MICROSOFT_TEAMS_BOT_CLIENT_ID`, `MICROSOFT_TEAMS_BOT_TENANT_ID`,
+`SLACK_CLIENT_ID`.
+
+In production, `APP_SECRETS` is managed with `infra/app-secrets.py`
+(`bootstrap`, `set KEY`, `keys`, `grant`); it never prints values. After
+changing it, redeploy functions (Firebase pins the version at deploy time) and
+let `infra/prune-secret-versions.sh` destroy the superseded version. Credentials
+a client company provides through the app (OAuth tokens, Odorik upload
+passwords, the Grok subscription session) are not secrets in Secret Manager:
+they are encrypted per connection in Firestore with `CONNECTOR_CREDENTIAL_KEY`.
+See [`docs/SECRETS_AUDIT.md`](docs/SECRETS_AUDIT.md).
 
 With ADC logged into the project, the emulator may also pull secrets from
 Secret Manager. Google connector OAuth on emulators needs
@@ -122,7 +125,8 @@ conversation actions are one internal task and one provider-mailbox draft
 > acceptance gate.
 
 For Teams personal conversation, set `MICROSOFT_TEAMS_APP_ID` in the Functions
-environment and the bot client ID, client secret, and tenant ID above in Secret Manager. Register the
+environment, the bot client ID and tenant ID as parameters, and the bot client
+secret in `APP_SECRETS`. Register the
 bot messaging endpoint as `https://<app-origin>/webhooks/teams`, then publish or
 sideload the production package at
 [`teams-app/agent-erik-teams-1.0.0.zip`](teams-app/agent-erik-teams-1.0.0.zip),

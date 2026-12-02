@@ -189,6 +189,8 @@ stranding a rotated refresh token inside its ephemeral filesystem.
 | Coding runtime config | Max wall time, max turns, allowed commands, and repository limits |
 | Job secret mount | Read-only cached OAuth session copied outside the repository workspace |
 
+> **Superseded 2026-12-02:** the session is now client data stored encrypted per company on its Firestore connection document; see `docs/SECRETS_AUDIT.md` and `grok-auth-worker/README.md`. The paragraph below describes the original MVP.
+
 The subscription session is never placed in frontend configuration, Firestore, or the Git workspace. For the MVP, an expired/rotated session marks the connection `attention_required`; an administrator repeats device login from Sources and the auth-only worker stores a new Secret Manager version. The coding Job does not receive permission to mutate Secret Manager. Disconnect disables all enabled versions so new runner mounts fail; it does not revoke the OAuth grant at xAI.
 
 **Runtime:** pin `@xai-official/grok` in the runner image and use headless `grok --prompt-file ... --output-format streaming-json`. Run with `dontAsk`, explicit allow/deny rules, the strict workspace sandbox, no subagents/memory/web tools, and a root-owned `/etc/grok/requirements.toml` that disables API-key auth and bypass-permissions mode.
