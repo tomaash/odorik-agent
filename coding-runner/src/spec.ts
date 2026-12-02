@@ -20,6 +20,10 @@ export type CodingRunSpec = {
     maxTurns: number;
     model?: string;
   };
+  /** Short-lived signed URL for this run's Grok subscription auth.json. */
+  grokAuth?: {
+    downloadUrl: string;
+  };
   artifacts: {
     uploadUrl: string;
     patchUploadUrl?: string;
@@ -117,6 +121,7 @@ export function parseRunSpec(value: unknown): CodingRunSpec {
   const patchUploadUrl = artifacts.patchUploadUrl === undefined
     ? undefined
     : validateHttpsUrl(artifacts.patchUploadUrl, "artifacts.patchUploadUrl");
+  const grokAuth = root.grokAuth === undefined ? undefined : object(root.grokAuth, "grokAuth");
   const resultBundleUploadUrl = artifacts.resultBundleUploadUrl === undefined
     ? undefined
     : validateHttpsUrl(artifacts.resultBundleUploadUrl, "artifacts.resultBundleUploadUrl");
@@ -138,6 +143,9 @@ export function parseRunSpec(value: unknown): CodingRunSpec {
       maxTurns: integer(agent.maxTurns, "agent.maxTurns", 30, 1, 100),
       ...(model ? { model } : {}),
     },
+    ...(grokAuth
+      ? { grokAuth: { downloadUrl: validateHttpsUrl(grokAuth.downloadUrl, "grokAuth.downloadUrl") } }
+      : {}),
     artifacts: {
       uploadUrl: validateHttpsUrl(artifacts.uploadUrl, "artifacts.uploadUrl"),
       ...(patchUploadUrl ? { patchUploadUrl } : {}),

@@ -8,7 +8,7 @@ The runner uses a **Grok subscription OAuth session**, obtained with `grok login
 
 - `/etc/grok/requirements.toml` sets `disable_api_key_auth = true`;
 - startup fails if `XAI_API_KEY` is present;
-- the cached subscription session is mounted from Secret Manager and copied outside the repository workspace;
+- the company's subscription session arrives through a short-lived signed URL in the run spec (`grokAuth.downloadUrl`), is copied outside the repository workspace, and its artifact object is deleted once the runner reports in;
 - Grok runs as UID `10001`, while repository preparation runs as UID `10002`;
 - the runner has no GitHub write credential and does not push or create pull requests.
 
@@ -34,8 +34,8 @@ Before the agent starts, `grok inspect --json` must report no hooks, plugins,
 marketplaces, MCP servers, or repository-provided permission rules. Source and
 output use short-lived signed HTTPS URLs. Raw URLs are never logged.
 
-The Job service account has access only to the Grok subscription secret. It has
-no Firestore, GitHub, or GCS bucket role; signed URLs carry the per-run
+The Job service account holds no secret and has no Firestore, GitHub, or GCS
+bucket role; signed URLs carry the per-run
 input/output authority. The agent therefore cannot easily reach internal Erik
 control-plane APIs even with public internet egress for package registries.
 

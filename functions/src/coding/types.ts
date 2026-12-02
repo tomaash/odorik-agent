@@ -63,6 +63,8 @@ export type CodingDispatchSpec = {
     patch: string;
     resultBundle: string;
     publishSpec: string;
+    /** Per-run copy of the decrypted Grok auth.json, written just before dispatch and deleted once the runner starts. */
+    grokAuth: string;
   };
   limits: {
     maxSourceBytes: number;
@@ -85,6 +87,8 @@ export type CodingDispatcherExecutor = (input: {
 
 export type CodingAuthRefreshExecutor = (input: {
   runId: string;
+  companyId: string;
+  connectionId: string;
 }) => Promise<{ operationName: string; executionName?: string }>;
 
 export type CodingCallbackEvent = {

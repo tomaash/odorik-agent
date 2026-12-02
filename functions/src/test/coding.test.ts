@@ -36,6 +36,7 @@ import {
 } from "../coding/proposal.js";
 import { inspectGitHubPublication } from "../coding/github-recovery.js";
 import { canonicalCodingExecutionName } from "../coding/cloud-run.js";
+import { encryptCredentials } from "../connectors/credentials.js";
 import { MemoryFirestore } from "./firestore-harness.js";
 
 const companyId = "explorers";
@@ -169,6 +170,14 @@ class MemoryArtifacts implements CodingArtifactStore {
   async exists(object: string): Promise<boolean> {
     return this.objects.has(object);
   }
+
+  async putSecretJson(object: string, json: string): Promise<void> {
+    this.objects.set(object, json);
+  }
+
+  async delete(object: string): Promise<void> {
+    this.objects.delete(object);
+  }
 }
 
 test("one issue creates one active run and duplicate starts reuse it", async () => {
@@ -234,7 +243,7 @@ test("production coding waits for persisted OAuth rotation before dispatching Gr
       type: "completed",
       action: "refresh",
       runId: run.id,
-      secretVersion: "projects/odorik-tx-260720-c58d/secrets/grok-subscription-auth/versions/9",
+      credentialRevision: 9,
       expiresAt: "2026-08-01T16:00:00.000Z",
       refreshed: true,
     },
@@ -242,9 +251,18 @@ test("production coding waits for persisted OAuth rotation before dispatching Gr
     now: Timestamp.fromDate(new Date("2026-08-01T10:00:02Z")),
   });
   assert.equal(callback.shouldDispatch, true);
+  const grokPath = `companies/${companyId}/connections/grok_subscription`;
+  const credentialKey = Buffer.alloc(32, 5).toString("base64");
+  const authJson = JSON.stringify({ "https://auth.x.ai::client": { refresh_token: "r" } });
+  memory.seed(grokPath, {
+    ...memory.read(grokPath),
+    credentialCiphertext: encryptCredentials({ authJson }, credentialKey, grokPath),
+    credentialRevision: 9,
+  });
   await queueCodingDispatcher({
     companyId,
     runId: run.id as string,
+    credentialKey,
     artifactStore: artifacts,
     executeDispatcher: async ({ runId }) => {
       dispatches.push(runId);
@@ -255,10 +273,17 @@ test("production coding waits for persisted OAuth rotation before dispatching Gr
   });
   assert.deepEqual(dispatches, [run.id as string]);
   assert.equal(memory.read(`companies/${companyId}/codingRuns/${run.id}`)?.status, "packaging");
-  assert.equal(
-    (memory.read(`companies/${companyId}/connections/grok_subscription`)?.credentialRef as Record<string, unknown>).version,
-    "projects/odorik-tx-260720-c58d/secrets/grok-subscription-auth/versions/9",
+  const grokAuthObject = String(
+    (memory.read(`companies/${companyId}/codingRuns/${run.id}`)?.artifacts as Record<string, unknown>).grokAuthObject,
   );
+  assert.match(grokAuthObject, /\/grok-auth\.json$/);
+  assert.equal(artifacts.objects.get(grokAuthObject), authJson);
+  assert.equal(
+    (memory.read(`companies/${companyId}/codingRuns/${run.id}`)?.grokCredential as Record<string, unknown>).credentialRevision,
+    9,
+  );
+  assert.equal(memory.read(grokPath)?.credentialRef, undefined);
+  assert.doesNotMatch(JSON.stringify(memory.entries()), /refresh_token/);
 });
 
 test("a failed OAuth preflight stops before Grok and marks the connection for attention", async () => {
@@ -311,7 +336,7 @@ test("OAuth completion cannot reactivate a disconnected Grok connection", async 
       type: "completed",
       action: "refresh",
       runId: run.id,
-      secretVersion: "projects/odorik-tx-260720-c58d/secrets/grok-subscription-auth/versions/9",
+      credentialRevision: 9,
       expiresAt: "2026-08-01T16:00:00.000Z",
       refreshed: true,
     },
@@ -341,7 +366,7 @@ test("replayed OAuth completion retries only a safe dispatcher-start failure", a
     type: "completed",
     action: "refresh",
     runId: run.id,
-    secretVersion: "projects/odorik-tx-260720-c58d/secrets/grok-subscription-auth/versions/9",
+    credentialRevision: 9,
     expiresAt: "2026-08-01T16:00:00.000Z",
     refreshed: false,
   };
@@ -374,6 +399,8 @@ test("a safe dispatcher-start failure can retry the same approved run", async ()
     signedReadUrl: artifacts.signedReadUrl.bind(artifacts),
     signedWriteUrl: artifacts.signedWriteUrl.bind(artifacts),
     readText: artifacts.readText.bind(artifacts),
+    putSecretJson: artifacts.putSecretJson.bind(artifacts),
+    delete: artifacts.delete.bind(artifacts),
     exists: async (object) => {
       if (failArtifactCheck) {
         failArtifactCheck = false;

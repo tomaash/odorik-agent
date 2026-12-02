@@ -9,6 +9,10 @@ export interface CodingArtifactStore {
   signedWriteUrl(object: string, contentType: string, expiresMs?: number): Promise<string>;
   readText(object: string, maxBytes: number): Promise<{ text: string; truncated: boolean }>;
   exists(object: string): Promise<boolean>;
+  /** Overwrite a short-lived private JSON object (the per-run Grok credential) with `json` verbatim. */
+  putSecretJson(object: string, json: string): Promise<void>;
+  /** Delete an object; succeeds when it is already gone. */
+  delete(object: string): Promise<void>;
 }
 
 const projectId = process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || "odorik-tx-260720-c58d";
@@ -87,6 +91,18 @@ export class GoogleCodingArtifactStore implements CodingArtifactStore {
   async exists(object: string): Promise<boolean> {
     const [exists] = await (await this.file(object)).exists();
     return exists;
+  }
+
+  async putSecretJson(object: string, json: string): Promise<void> {
+    await (await this.file(object)).save(json, {
+      resumable: false,
+      contentType: "application/json",
+      metadata: { cacheControl: "private, no-store" },
+    });
+  }
+
+  async delete(object: string): Promise<void> {
+    await (await this.file(object)).delete({ ignoreNotFound: true });
   }
 }
 

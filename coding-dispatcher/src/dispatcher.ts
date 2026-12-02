@@ -127,11 +127,12 @@ export async function runDispatcher(): Promise<void> {
     });
     const bundle = await uploadFile(spec.objects.source, bundlePath, "application/octet-stream");
     if (bundle.bytes > spec.limits.maxSourceBytes) throw new Error("Source bundle exceeds its limit");
-    const [sourceUrl, artifactUrl, patchUrl, resultBundleUrl] = await Promise.all([
+    const [sourceUrl, artifactUrl, patchUrl, resultBundleUrl, grokAuthUrl] = await Promise.all([
       signedUrl(spec.objects.source, "read"),
       signedUrl(spec.objects.artifact, "write", "application/gzip"),
       signedUrl(spec.objects.patch, "write", "text/x-diff; charset=utf-8"),
       signedUrl(spec.objects.resultBundle, "write", "application/octet-stream"),
+      spec.objects.grokAuth ? signedUrl(spec.objects.grokAuth, "read") : Promise.resolve(null),
     ]);
     const runSpec = {
       schemaVersion: 1,
@@ -143,6 +144,7 @@ export async function runDispatcher(): Promise<void> {
         sourceUrl: source.issue.html_url,
       },
       agent: { maxTurns: spec.limits.maxTurns },
+      ...(grokAuthUrl ? { grokAuth: { downloadUrl: grokAuthUrl } } : {}),
       artifacts: {
         uploadUrl: artifactUrl,
         patchUploadUrl: patchUrl,

@@ -37,13 +37,14 @@ test("Grok device authorization is tenant-routed and exposes only short-lived pu
   assert.deepEqual(calls, [{
     action: "connect",
     sessionId: started.sessionId,
-    secretName: "grok-subscription-auth",
+    companyId: "explorers",
+    connectionId: "grok_subscription",
   }]);
   const connectionPath = "companies/explorers/connections/grok_subscription";
   assert.equal(memory.read(connectionPath)?.status, "configuring");
   const configuringAuth = memory.read(connectionPath)?.auth as Record<string, unknown>;
   assert.equal(configuringAuth.kind, "subscription_oauth");
-  assert.equal(configuringAuth.credentialMode, "managed_secret");
+  assert.equal(configuringAuth.credentialMode, "encrypted");
 
   await processGrokAuthCallback({
     body: {
@@ -54,6 +55,27 @@ test("Grok device authorization is tenant-routed and exposes only short-lived pu
     },
     database: memory.asFirestore(),
     now: afterDevice,
+  });
+  const completion = {
+    type: "completed",
+    action: "connect",
+    sessionId: started.sessionId,
+    credentialRevision: 1,
+    accountLabel: "operator@example.com",
+    principalId: "principal-1",
+    teamId: "team-1",
+    expiresAt: "2026-08-02T08:00:00.000Z",
+  };
+  // The worker must have stored the encrypted credential before it reports completion.
+  await assert.rejects(() => processGrokAuthCallback({
+    body: completion,
+    database: memory.asFirestore(),
+    now: afterDevice,
+  }), /not stored on the connection/);
+  memory.seed(connectionPath, {
+    ...memory.read(connectionPath),
+    credentialCiphertext: "worker-written-ciphertext",
+    credentialRevision: 1,
   });
   const waiting = await getGrokAuthorization({
     companyId: "explorers",
@@ -76,28 +98,12 @@ test("Grok device authorization is tenant-routed and exposes only short-lived pu
   });
 
   await processGrokAuthCallback({
-    body: {
-      type: "completed",
-      action: "connect",
-      sessionId: started.sessionId,
-      secretVersion: "projects/odorik-tx-260720-c58d/secrets/grok-subscription-auth/versions/7",
-      accountLabel: "operator@example.com",
-      principalId: "principal-1",
-      teamId: "team-1",
-      expiresAt: "2026-08-02T08:00:00.000Z",
-    },
+    body: completion,
     database: memory.asFirestore(),
     now: afterCompletion,
   });
   await processGrokAuthCallback({
-    body: {
-      type: "completed",
-      action: "connect",
-      sessionId: started.sessionId,
-      secretVersion: "projects/odorik-tx-260720-c58d/secrets/grok-subscription-auth/versions/7",
-      accountLabel: "operator@example.com",
-      principalId: "principal-1",
-    },
+    body: { ...completion, teamId: undefined, expiresAt: undefined },
     database: memory.asFirestore(),
     now: afterCompletion,
   });
@@ -116,13 +122,13 @@ test("Grok device authorization is tenant-routed and exposes only short-lived pu
   assert.ok(publicConnection);
   assert.equal(publicConnection.providerId, "grok");
   assert.equal(publicConnection.authKind, "subscription_oauth");
-  assert.equal(publicConnection.credentialMode, "managed_secret");
+  assert.equal(publicConnection.credentialMode, "encrypted");
   assert.equal(publicConnection.subscription?.state, "active");
   assert.equal(publicConnection.subscription?.teamId, "team-1");
   const publicJson = JSON.stringify(sources);
   assert.doesNotMatch(publicJson, /grok-subscription-auth/);
   assert.doesNotMatch(publicJson, /operations\/grok-auth/);
-  assert.doesNotMatch(publicJson, /versions\/7/);
+  assert.doesNotMatch(publicJson, /worker-written-ciphertext/);
   assert.doesNotMatch(publicJson, /refresh_token/);
 });
 
@@ -135,19 +141,10 @@ test("Grok disconnect disables runtime use through the worker state machine", as
     providerId: "grok",
     status: "active",
     accountLabel: "operator@example.com",
-    auth: { kind: "subscription_oauth", credentialMode: "managed_secret", scopes: [] },
-    credentialRef: {
-      provider: "secret_manager",
-      secretName: "grok-subscription-auth",
-      version: "projects/odorik-tx-260720-c58d/secrets/grok-subscription-auth/versions/7",
-    },
+    auth: { kind: "subscription_oauth", credentialMode: "encrypted", scopes: [] },
+    credentialCiphertext: "worker-written-ciphertext",
+    credentialRevision: 3,
     subscription: { state: "active" },
-    createdAt: now,
-  });
-  memory.seed("grokSubscriptionSecrets/grok-subscription-auth", {
-    companyId: "explorers",
-    connectionId: "grok_subscription",
-    secretName: "grok-subscription-auth",
     createdAt: now,
   });
   const started = await startGrokAuthorization({
@@ -163,7 +160,6 @@ test("Grok disconnect disables runtime use through the worker state machine", as
       type: "completed",
       action: "disconnect",
       sessionId: started.sessionId,
-      destroyedVersions: 1,
     },
     database: memory.asFirestore(),
     now: afterCompletion,
@@ -171,9 +167,8 @@ test("Grok disconnect disables runtime use through the worker state machine", as
   assert.equal(memory.read(connectionPath)?.status, "disconnected");
   const disconnected = memory.read(connectionPath) || {};
   const disconnectedSubscription = disconnected.subscription as Record<string, unknown>;
-  const disconnectedCredential = disconnected.credentialRef as Record<string, unknown>;
   assert.equal(disconnectedSubscription.state, "disconnected");
-  assert.equal(disconnectedCredential.version, null);
+  assert.equal(disconnected.credentialCiphertext, undefined);
   await assert.rejects(() => setConnectionStatus(
     "explorers",
     "grok_subscription",
@@ -183,30 +178,34 @@ test("Grok disconnect disables runtime use through the worker state machine", as
   ), /isolated authorization worker/);
 });
 
-test("Grok secret ownership and callback routing fail closed across companies", async () => {
+test("each company connects its own Grok subscription and callbacks fail closed across companies", async () => {
   const memory = new MemoryFirestore();
+  const calls: Array<Record<string, unknown>> = [];
   const first = await startGrokAuthorization({
     companyId: "explorers",
     actorUid: "admin-1",
     action: "connect",
-    executeJob: executor([]),
+    executeJob: executor(calls),
     database: memory.asFirestore(),
     now,
   });
-  await assert.rejects(() => startGrokAuthorization({
+  // No global owner lock any more: a second company gets its own connection.
+  const second = await startGrokAuthorization({
     companyId: "other-company",
     actorUid: "admin-2",
     action: "connect",
-    executeJob: executor([]),
+    executeJob: executor(calls),
     database: memory.asFirestore(),
     now,
-  }), /already assigned to another company/);
+  });
+  assert.notEqual(first.sessionId, second.sessionId);
+  assert.deepEqual(calls.map((call) => call.companyId), ["explorers", "other-company"]);
+  assert.equal(memory.read("grokSubscriptionSecrets/grok-subscription-auth"), undefined);
   memory.seed(`grokAuthSessionRoutes/${first.sessionId}`, {
     sessionId: first.sessionId,
     companyId: "other-company",
     connectionId: "grok_subscription",
     action: "connect",
-    secretName: "grok-subscription-auth",
   });
   await assert.rejects(() => processGrokAuthCallback({
     body: {

@@ -20,8 +20,6 @@ spec:
             - name: coding-runner
               image: __CODING_IMAGE__
               env:
-                - name: GROK_AUTH_SOURCE
-                  value: /secrets/grok/auth.json
                 - name: GROK_HOME
                   value: /home/grok/.grok
                 - name: WORKSPACE_ROOT
@@ -33,18 +31,8 @@ spec:
               volumeMounts:
                 - name: workspace
                   mountPath: /workspace
-                - name: grok-subscription-auth
-                  mountPath: /secrets/grok
-                  readOnly: true
           volumes:
             - name: workspace
               emptyDir:
                 medium: Disk
                 sizeLimit: 10Gi
-            - name: grok-subscription-auth
-              secret:
-                secretName: grok-subscription-auth
-                items:
-                  - key: latest
-                    path: auth.json
-                    mode: 0400

@@ -7,9 +7,20 @@ subscription session. It never accepts an xAI API key.
 ## Boundary
 
 The worker runs as the dedicated `erik-grok-auth` Cloud Run Job service
-account. That identity can add, list, and disable versions of the single
-`grok-subscription-auth` secret. It has no Firestore, repository, GitHub, coding
-artifact, or coding-runner execution permission.
+account. The Grok session is **client data**: each company's credential is
+stored encrypted on its own connection document,
+`companies/{companyId}/connections/grok_subscription`, as `credentialCiphertext`
+(the v2 AES-256-GCM envelope from `functions/src/connectors/credentials.ts`,
+bound to that document path) plus a monotonically increasing
+`credentialRevision`. The job therefore has:
+
+- `roles/secretmanager.secretAccessor` on `CONNECTOR_CREDENTIAL_KEY` (mounted as
+  an env var), and
+- `roles/datastore.user` on the `odorik` Firestore database (IAM condition on
+  the database resource).
+
+It has no repository, GitHub, coding-artifact, or coding-runner permission.
+Functions pass `GROK_AUTH_COMPANY_ID` / `GROK_AUTH_CONNECTION_ID` per execution.
 
 For a connect operation it:
 
@@ -19,21 +30,24 @@ For a connect operation it:
 3. calls the public Firebase callback with a Google-signed service identity;
 4. validates that Grok produced subscription-OAuth state, never an API-key
    shaped document;
-5. writes the opaque document directly to Secret Manager and disables older
-   enabled versions; and
-6. sends only account/status metadata back to the callback.
+5. encrypts the document and writes it to the company's connection through the
+   Firestore REST API, conditional on the document's `updateTime` (retried on a
+   concurrent write); and
+6. sends only account/status metadata and the new `credentialRevision` back to
+   the callback, which refuses to activate a connection whose stored revision is
+   older.
 
-Secret Manager returns canonical resource names with the numeric GCP project
-number even when requests use the textual project ID. The worker validates the
-secret and numeric version components, then reconstructs the resource under its
-configured project/secret before cleanup and callback processing.
+A refresh (the per-run OAuth preflight) decrypts the stored session, refreshes
+it when it expires within five minutes, and writes the rotated session back the
+same way. A disconnect deletes the ciphertext. Neither revokes the OAuth grant
+at xAI; provider-side revocation remains an operator action.
 
 Raw CLI output and `auth.json` are never logged or sent to Firebase. The
 browser receives only the device URL/code and safe connection metadata.
 
-A disconnect operation disables every enabled version without reading any
-payload. This immediately prevents new coding-runner mounts. It does not revoke
-the OAuth grant at xAI; provider-side revocation remains an operator action.
+The coding runner never reads Firestore or the key: the control plane copies
+the decrypted session to a short-lived per-run artifact object just before
+dispatch and deletes it once the runner reports in.
 
 ## Resource size
 

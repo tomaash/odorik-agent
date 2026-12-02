@@ -2,15 +2,20 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  accessLatestGrokSecretVersion,
-  addGrokSecretVersion,
-  destroyOtherGrokSecretVersions,
   extractDeviceAuthorization,
   metadataAccessToken,
   postAuthCallback,
   refreshGrokAuthDocument,
   validateGrokAuthDocument,
 } from "./protocol.js";
+import {
+  clearGrokCredential,
+  decryptGrokCredential,
+  readGrokConnection,
+  storeGrokCredential,
+  withPreconditionRetry,
+  type GrokCredentialLocation,
+} from "./credential-store.js";
 
 type WorkerEnvironment = Record<string, string | undefined>;
 
@@ -18,6 +23,16 @@ function required(environment: WorkerEnvironment, name: string): string {
   const value = environment[name]?.trim();
   if (!value) throw new Error(`${name} is required`);
   return value;
+}
+
+// The credential lives encrypted on companies/{company}/connections/{connection}.
+function credentialLocation(environment: WorkerEnvironment): GrokCredentialLocation {
+  return {
+    projectId: required(environment, "GCP_PROJECT_ID"),
+    databaseId: environment.FIRESTORE_DATABASE_ID?.trim() || "odorik",
+    companyId: required(environment, "GROK_AUTH_COMPANY_ID"),
+    connectionId: required(environment, "GROK_AUTH_CONNECTION_ID"),
+  };
 }
 
 function safeError(error: unknown): string {
@@ -42,8 +57,8 @@ function safeCliDiagnostic(output: string): string {
 }
 
 async function connect(environment: WorkerEnvironment): Promise<void> {
-  const projectId = required(environment, "GCP_PROJECT_ID");
-  const secretName = required(environment, "GROK_AUTH_SECRET_NAME");
+  const location = credentialLocation(environment);
+  const credentialKey = required(environment, "CONNECTOR_CREDENTIAL_KEY");
   const sessionId = required(environment, "GROK_AUTH_SESSION_ID");
   const callbackUrl = required(environment, "GROK_AUTH_CALLBACK_URL");
   const grokHome = required(environment, "GROK_HOME");
@@ -94,104 +109,93 @@ async function connect(environment: WorkerEnvironment): Promise<void> {
   const authPayload = await readFile(authPath);
   const account = validateGrokAuthDocument(authPayload);
   const accessToken = await metadataAccessToken();
-  let secretVersion: string;
+  let credentialRevision: number;
   try {
-    secretVersion = await addGrokSecretVersion({
-      projectId,
-      secretName,
-      payload: authPayload,
+    credentialRevision = await withPreconditionRetry(async () => storeGrokCredential({
+      ...location,
       accessToken,
-    });
+      credentialKey,
+      state: await readGrokConnection({ ...location, accessToken }),
+      authJson: authPayload,
+    }));
   } finally {
     authPayload.fill(0);
+    await rm(grokHome, { recursive: true, force: true });
   }
-  await destroyOtherGrokSecretVersions({
-    projectId,
-    secretName,
-    keepVersion: secretVersion,
-    accessToken,
-  });
   await postAuthCallback({
     callbackUrl,
     event: {
       type: "completed",
       action: "connect",
       sessionId,
-      secretVersion,
+      credentialRevision,
       ...account,
     },
   });
 }
 
 async function disconnect(environment: WorkerEnvironment): Promise<void> {
-  const projectId = required(environment, "GCP_PROJECT_ID");
-  const secretName = required(environment, "GROK_AUTH_SECRET_NAME");
+  const location = credentialLocation(environment);
   const sessionId = required(environment, "GROK_AUTH_SESSION_ID");
   const callbackUrl = required(environment, "GROK_AUTH_CALLBACK_URL");
   const accessToken = await metadataAccessToken();
-  const destroyedVersions = await destroyOtherGrokSecretVersions({
-    projectId,
-    secretName,
+  // Removing the ciphertext immediately stops new coding runs from receiving it.
+  const credentialRevision = await withPreconditionRetry(async () => clearGrokCredential({
+    ...location,
     accessToken,
-  });
+    state: await readGrokConnection({ ...location, accessToken }),
+  }));
   await postAuthCallback({
     callbackUrl,
     event: {
       type: "completed",
       action: "disconnect",
       sessionId,
-      destroyedVersions,
+      credentialRevision,
     },
   });
 }
 
 async function refresh(environment: WorkerEnvironment): Promise<void> {
-  const projectId = required(environment, "GCP_PROJECT_ID");
-  const secretName = required(environment, "GROK_AUTH_SECRET_NAME");
+  const location = credentialLocation(environment);
+  const credentialKey = required(environment, "CONNECTOR_CREDENTIAL_KEY");
   const runId = required(environment, "GROK_AUTH_SESSION_ID");
   const callbackUrl = required(environment, "GROK_AUTH_CALLBACK_URL");
   const accessToken = await metadataAccessToken();
-  const latest = await accessLatestGrokSecretVersion({
-    projectId,
-    secretName,
-    accessToken,
-  });
-  let refreshedPayload: Buffer | null = null;
-  try {
-    const result = await refreshGrokAuthDocument({ payload: latest.payload });
-    refreshedPayload = result.payload;
-    let secretVersion = latest.name;
-    if (result.refreshed) {
-      secretVersion = await addGrokSecretVersion({
-        projectId,
-        secretName,
-        payload: result.payload,
-        accessToken,
-      });
+  const outcome = await withPreconditionRetry(async () => {
+    const state = await readGrokConnection({ ...location, accessToken });
+    const current = decryptGrokCredential({ ...location, credentialKey, state });
+    let refreshedPayload: Buffer | null = null;
+    try {
+      const result = await refreshGrokAuthDocument({ payload: current });
+      refreshedPayload = result.payload;
+      const credentialRevision = result.refreshed
+        ? await storeGrokCredential({
+          ...location,
+          accessToken,
+          credentialKey,
+          state,
+          authJson: result.payload,
+        })
+        : state.credentialRevision;
+      return { credentialRevision, expiresAt: result.account.expiresAt, refreshed: result.refreshed };
+    } finally {
+      current.fill(0);
+      refreshedPayload?.fill(0);
     }
-    // Also heal a prior partial rotation that left more than one version
-    // enabled even when the current credential itself does not need refresh.
-    await destroyOtherGrokSecretVersions({
-      projectId,
-      secretName,
-      keepVersion: secretVersion,
-      accessToken,
-    });
-    await postAuthCallback({
-      callbackUrl,
-      event: {
-        type: "completed",
-        action: "refresh",
-        runId,
-        secretVersion,
-        expiresAt: result.account.expiresAt,
-        refreshed: result.refreshed,
-      },
-    });
-  } finally {
-    latest.payload.fill(0);
-    refreshedPayload?.fill(0);
-  }
+  });
+  if (outcome.credentialRevision < 1) throw new Error("The Grok connection has no credential revision");
+  await postAuthCallback({
+    callbackUrl,
+    event: {
+      type: "completed",
+      action: "refresh",
+      runId,
+      credentialRevision: outcome.credentialRevision,
+      expiresAt: outcome.expiresAt,
+      refreshed: outcome.refreshed,
+    },
+  });
 }
 
 export async function runAuthWorker(

@@ -12,11 +12,6 @@ export type GrokAccountSummary = {
   expiresAt: string | null;
 };
 
-export type GrokSecretVersion = {
-  name: string;
-  payload: Buffer;
-};
-
 export type GrokRefreshResult = {
   payload: Buffer;
   account: GrokAccountSummary;
@@ -27,7 +22,6 @@ type FetchLike = typeof fetch;
 
 const ansiPattern = /\u001b\[[0-9;]*m/g;
 const deviceCodePattern = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
-const secretNamePattern = /^[A-Za-z0-9_-]{1,255}$/;
 
 function objectValue(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -134,105 +128,6 @@ export async function metadataAccessToken(fetcher: FetchLike = fetch): Promise<s
   return token;
 }
 
-function assertSecretName(secretName: string): void {
-  if (!secretNamePattern.test(secretName)) throw new Error("Unsafe Grok secret name");
-}
-
-function secretVersionId(resourceName: string, secretName: string): string | null {
-  const parts = resourceName.split("/");
-  if (
-    parts.length !== 6
-    || parts[0] !== "projects"
-    || !/^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{6,})$/.test(parts[1] || "")
-    || parts[2] !== "secrets"
-    || parts[3] !== secretName
-    || parts[4] !== "versions"
-    || !/^[1-9][0-9]*$/.test(parts[5] || "")
-  ) return null;
-  return parts[5] || null;
-}
-
-function canonicalSecretVersion(
-  resourceName: string,
-  projectId: string,
-  secretName: string,
-): string {
-  const versionId = secretVersionId(resourceName, secretName);
-  if (!versionId) throw new Error("Secret Manager returned an invalid Grok secret version");
-  return `projects/${projectId}/secrets/${secretName}/versions/${versionId}`;
-}
-
-async function secretManagerRequest(
-  path: string,
-  accessToken: string,
-  init: RequestInit,
-  fetcher: FetchLike,
-): Promise<Record<string, unknown>> {
-  const response = await fetcher(`https://secretmanager.googleapis.com/v1/${path}`, {
-    ...init,
-    headers: {
-      authorization: `Bearer ${accessToken}`,
-      "content-type": "application/json",
-      ...(init.headers || {}),
-    },
-  });
-  if (!response.ok) throw new Error(`Secret Manager request failed (${response.status})`);
-  return objectValue(await response.json()) || {};
-}
-
-export async function addGrokSecretVersion(input: {
-  projectId: string;
-  secretName: string;
-  payload: Buffer;
-  accessToken: string;
-  fetcher?: FetchLike;
-}): Promise<string> {
-  assertSecretName(input.secretName);
-  const result = await secretManagerRequest(
-    `projects/${encodeURIComponent(input.projectId)}/secrets/${encodeURIComponent(input.secretName)}:addVersion`,
-    input.accessToken,
-    {
-      method: "POST",
-      body: JSON.stringify({ payload: { data: input.payload.toString("base64") } }),
-    },
-    input.fetcher || fetch,
-  );
-  const name = boundedString(result.name, 1_000);
-  const versionId = name ? secretVersionId(name, input.secretName) : null;
-  if (!versionId) throw new Error("Secret Manager did not return a valid version name");
-  // Secret Manager canonicalizes project IDs to project numbers in resource
-  // names. Return our project-ID form so downstream tenant checks stay exact.
-  return `projects/${input.projectId}/secrets/${input.secretName}/versions/${versionId}`;
-}
-
-export async function accessLatestGrokSecretVersion(input: {
-  projectId: string;
-  secretName: string;
-  accessToken: string;
-  fetcher?: FetchLike;
-}): Promise<GrokSecretVersion> {
-  assertSecretName(input.secretName);
-  const result = await secretManagerRequest(
-    `projects/${encodeURIComponent(input.projectId)}/secrets/${encodeURIComponent(input.secretName)}/versions/latest:access`,
-    input.accessToken,
-    { method: "GET" },
-    input.fetcher || fetch,
-  );
-  const name = boundedString(result.name, 1_000);
-  const payload = objectValue(result.payload);
-  const encoded = boundedString(payload?.data, 128 * 1024);
-  if (!name || !encoded) throw new Error("Secret Manager returned an incomplete Grok credential");
-  const decoded = Buffer.from(encoded, "base64");
-  if (decoded.length < 100 || decoded.length > 64 * 1024) {
-    decoded.fill(0);
-    throw new Error("Secret Manager returned an invalid Grok credential size");
-  }
-  return {
-    name: canonicalSecretVersion(name, input.projectId, input.secretName),
-    payload: decoded,
-  };
-}
-
 function authDocument(raw: Buffer): {
   root: Record<string, unknown>;
   issuerKey: string;
@@ -334,61 +229,6 @@ export async function refreshGrokAuthDocument(input: {
     account: validateGrokAuthDocument(payload),
     refreshed: true,
   };
-}
-
-// Superseded sessions are destroyed, not disabled. A disabled version is
-// already unreadable, so keeping it buys no rollback, but Secret Manager bills
-// every version that is not DESTROYED. Disabled versions are swept up here too,
-// which heals rotations performed before this became a destroy.
-export async function destroyOtherGrokSecretVersions(input: {
-  projectId: string;
-  secretName: string;
-  keepVersion?: string;
-  accessToken: string;
-  fetcher?: FetchLike;
-}): Promise<number> {
-  assertSecretName(input.secretName);
-  const fetcher = input.fetcher || fetch;
-  const parent = `projects/${encodeURIComponent(input.projectId)}/secrets/${encodeURIComponent(input.secretName)}`;
-  const keepVersionId = input.keepVersion
-    ? secretVersionId(input.keepVersion, input.secretName)
-    : null;
-  if (input.keepVersion && !keepVersionId) {
-    throw new Error("Unsafe Grok secret version to keep");
-  }
-  let destroyed = 0;
-  let pageToken: string | null = null;
-  do {
-    const query = new URLSearchParams({ pageSize: "100" });
-    if (pageToken) query.set("pageToken", pageToken);
-    const result = await secretManagerRequest(
-      `${parent}/versions?${query.toString()}`,
-      input.accessToken,
-      { method: "GET" },
-      fetcher,
-    );
-    const versions = Array.isArray(result.versions) ? result.versions : [];
-    for (const value of versions) {
-      const version = objectValue(value);
-      const name = boundedString(version?.name, 1_000);
-      if (!name) continue;
-      if (version?.state !== "ENABLED" && version?.state !== "DISABLED") continue;
-      const versionId = secretVersionId(name, input.secretName);
-      if (!versionId) {
-        throw new Error("Secret Manager returned an unexpected version");
-      }
-      if (versionId === keepVersionId) continue;
-      await secretManagerRequest(
-        `${parent}/versions/${versionId}:destroy`,
-        input.accessToken,
-        { method: "POST", body: "{}" },
-        fetcher,
-      );
-      destroyed += 1;
-    }
-    pageToken = boundedString(result.nextPageToken, 2_000);
-  } while (pageToken);
-  return destroyed;
 }
 
 export async function postAuthCallback(input: {

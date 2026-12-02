@@ -5,6 +5,7 @@ import {
   processCodingAuthRefreshCallback,
 } from "./coding/auth-refresh.js";
 import { queueCodingDispatcher } from "./coding/service.js";
+import { connectorCredentialKey } from "./router.js";
 
 const projectId = "odorik-tx-260720-c58d";
 const callbackAudience = process.env.CODING_AUTH_CALLBACK_URL
@@ -32,6 +33,7 @@ export const codingAuthCallback = onRequest(
     minInstances: 0,
     maxInstances: 5,
     serviceAccount: `odorik-crm@${projectId}.iam.gserviceaccount.com`,
+    secrets: [connectorCredentialKey],
     cors: false,
   },
   async (request, response) => {
@@ -46,7 +48,11 @@ export const codingAuthCallback = onRequest(
       await verifyWorkerIdentity(request.headers.authorization);
       const result = await processCodingAuthRefreshCallback({ body: request.body });
       if (result.shouldDispatch) {
-        await queueCodingDispatcher({ companyId: result.companyId, runId: result.runId });
+        await queueCodingDispatcher({
+          companyId: result.companyId,
+          runId: result.runId,
+          credentialKey: connectorCredentialKey.value(),
+        });
       }
       response.status(204).send("");
     } catch (error) {

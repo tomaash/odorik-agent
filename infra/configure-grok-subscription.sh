@@ -7,6 +7,7 @@ if [[ -f infra/project.env ]]; then
 fi
 
 : "${PROJECT_ID:?Set PROJECT_ID or create infra/project.env}"
+: "${COMPANY_ID:?Set COMPANY_ID to the company whose Grok subscription this is}"
 
 if ! command -v grok >/dev/null 2>&1; then
   echo "Install the Grok Build CLI before connecting the subscription." >&2
@@ -34,31 +35,10 @@ if [[ ! -s "$AUTH_FILE" ]]; then
 fi
 chmod 0600 "$AUTH_FILE"
 
-if ! gcloud secrets describe grok-subscription-auth --project="$PROJECT_ID" >/dev/null 2>&1; then
-  gcloud secrets create grok-subscription-auth \
-    --replication-policy=automatic \
-    --labels=auth-kind=subscription-oauth,consumer=coding-runner \
-    --project="$PROJECT_ID"
-fi
-NEW_VERSION="$(gcloud secrets versions add grok-subscription-auth \
-  --data-file="$AUTH_FILE" \
-  --format='value(name)' \
-  --project="$PROJECT_ID")"
+# Store the session as the company's encrypted connection credential (the
+# same place the Sources UI writes it). The script never prints the payload.
+npm --prefix functions run migrate:grok-subscription-credential -- \
+  --company="$COMPANY_ID" --from-file="$AUTH_FILE" --activate --write
 
-# Superseded sessions are destroyed rather than disabled. A disabled version is
-# already unreadable, so it buys no rollback, but it stays billable as an active
-# secret version until it is destroyed.
-while IFS= read -r version; do
-  if [[ -n "$version" && "$version" != "$NEW_VERSION" ]]; then
-    gcloud secrets versions destroy "$version" \
-      --secret=grok-subscription-auth \
-      --quiet \
-      --project="$PROJECT_ID" >/dev/null
-  fi
-done < <(gcloud secrets versions list grok-subscription-auth \
-  --filter='state!=DESTROYED' \
-  --format='value(name)' \
-  --project="$PROJECT_ID")
-
-echo "Grok subscription session stored as a new Secret Manager version."
-echo "The previous versions were destroyed. Use Sources for future reconnects."
+echo "Grok subscription session stored on companies/$COMPANY_ID/connections/grok_subscription."
+echo "Use Sources → Grok subscription for future reconnects."

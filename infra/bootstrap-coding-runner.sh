@@ -95,17 +95,9 @@ else
   echo "Control-plane service account not found; skipping coding URL signer delegation." >&2
 fi
 
-if ! gcloud secrets describe grok-subscription-auth --project="$PROJECT_ID" >/dev/null 2>&1; then
-  gcloud secrets create grok-subscription-auth \
-    --replication-policy=automatic \
-    --labels=auth-kind=subscription-oauth,consumer=coding-runner \
-    --project="$PROJECT_ID"
-fi
-
-gcloud secrets add-iam-policy-binding grok-subscription-auth \
-  --member="serviceAccount:$CODING_SERVICE_ACCOUNT" \
-  --role=roles/secretmanager.secretAccessor \
-  --project="$PROJECT_ID" >/dev/null
+# The runner executes untrusted repository code, so it holds no secret at all:
+# each run receives its company's Grok credential through a short-lived signed
+# URL written by the control plane (functions/src/coding/service.ts).
 
 echo "Coding runner bootstrap complete."
 echo "CODING_REGION=$CODING_REGION"
@@ -113,4 +105,4 @@ echo "CODING_ARTIFACT_REPOSITORY=$CODING_REPOSITORY"
 echo "CODING_ARTIFACT_BUCKET=$CODING_BUCKET"
 echo "CODING_SERVICE_ACCOUNT=$CODING_SERVICE_ACCOUNT"
 echo "CODING_SIGNER_SERVICE_ACCOUNT=$CODING_SIGNER_SERVICE_ACCOUNT"
-echo "Next: infra/configure-grok-subscription.sh"
+echo "Next: connect a Grok subscription in Sources → Grok subscription."

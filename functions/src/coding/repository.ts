@@ -220,6 +220,7 @@ export async function createCodingRunFromApprovedAction(input: {
       patch: `${root}/changes.patch`,
       resultBundle: `${root}/result.bundle`,
       publishSpec: `${root}/publish-spec.json`,
+      grokAuth: `${root}/grok-auth.json`,
     },
     limits: {
       maxSourceBytes: 2 * 1024 * 1024 * 1024,
@@ -300,6 +301,7 @@ export async function createCodingRunFromApprovedAction(input: {
         patchObject: dispatchSpec.objects.patch,
         resultBundleObject: dispatchSpec.objects.resultBundle,
         publishSpecObject: dispatchSpec.objects.publishSpec,
+        grokAuthObject: dispatchSpec.objects.grokAuth,
         expiresAt,
       },
       createdAt: now,

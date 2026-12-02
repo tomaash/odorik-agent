@@ -2,9 +2,14 @@ import { randomBytes } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { GoogleAuth } from "google-auth-library";
 import { db, jsonSafe } from "../firestore.js";
+import { connectionCredentialContext, decryptCredentials } from "./credentials.js";
 
+// The Grok subscription OAuth session (the CLI's auth.json) is client data: it
+// is stored per company, encrypted on the connection document as
+// `credentialCiphertext` (connectors/credentials.ts, `{ authJson }`). The
+// erik-grok-auth job writes it on connect/refresh and removes it on
+// disconnect; callbacks carry only the resulting `credentialRevision`.
 export const grokSubscriptionConnectionId = "grok_subscription";
-export const grokSubscriptionSecretName = "grok-subscription-auth";
 
 export type GrokAuthorizationAction = "connect" | "disconnect";
 type GrokAuthJobAction = GrokAuthorizationAction | "refresh";
@@ -31,7 +36,8 @@ export type GrokAuthorizationPublicView = {
 export type GrokAuthJobExecutor = (input: {
   action: GrokAuthJobAction;
   sessionId: string;
-  secretName: string;
+  companyId: string;
+  connectionId: string;
   callbackUrl?: string;
 }) => Promise<{ operationName: string; executionName?: string }>;
 
@@ -114,7 +120,8 @@ export function createCloudRunGrokAuthJobExecutor(): GrokAuthJobExecutor {
               { name: "GCP_PROJECT_ID", value: projectId },
               { name: "GROK_AUTH_ACTION", value: input.action },
               { name: "GROK_AUTH_SESSION_ID", value: input.sessionId },
-              { name: "GROK_AUTH_SECRET_NAME", value: input.secretName },
+              { name: "GROK_AUTH_COMPANY_ID", value: input.companyId },
+              { name: "GROK_AUTH_CONNECTION_ID", value: input.connectionId },
               { name: "GROK_AUTH_CALLBACK_URL", value: input.callbackUrl || authCallbackUrl },
             ],
           }],
@@ -150,25 +157,9 @@ export async function startGrokAuthorization(input: {
   const connectionRef = database.doc(connectionPath(input.companyId));
   const sessionRef = database.doc(sessionPath(input.companyId, sessionId));
   const routeRef = database.doc(routePath(sessionId));
-  const ownerRef = database.doc(`grokSubscriptionSecrets/${grokSubscriptionSecretName}`);
 
   await database.runTransaction(async (transaction) => {
-    const [connection, owner] = await Promise.all([
-      transaction.get(connectionRef) as Promise<FirebaseFirestore.DocumentSnapshot>,
-      transaction.get(ownerRef) as Promise<FirebaseFirestore.DocumentSnapshot>,
-    ]);
-    if (
-      owner.exists
-      && (
-        owner.data()?.companyId !== input.companyId
-        || owner.data()?.connectionId !== grokSubscriptionConnectionId
-      )
-    ) {
-      throw new GrokAuthorizationError(
-        "The configured Grok subscription is already assigned to another company",
-        409,
-      );
-    }
+    const connection = await transaction.get(connectionRef) as FirebaseFirestore.DocumentSnapshot;
     if (input.action === "disconnect" && !connection.exists) {
       throw new GrokAuthorizationError("Grok subscription connection not found", 404);
     }
@@ -189,13 +180,6 @@ export async function startGrokAuthorization(input: {
     const previousStatus = connection.exists
       ? String(connection.data()?.status || "attention")
       : "disconnected";
-    transaction.set(ownerRef, {
-      secretName: grokSubscriptionSecretName,
-      companyId: input.companyId,
-      connectionId: grokSubscriptionConnectionId,
-      createdAt: owner.data()?.createdAt || now,
-      updatedAt: now,
-    }, { merge: true });
     transaction.set(connectionRef, {
       companyId: input.companyId,
       connectorId: "grok_subscription",
@@ -206,13 +190,10 @@ export async function startGrokAuthorization(input: {
         : previousStatus,
       auth: {
         kind: "subscription_oauth",
-        credentialMode: "managed_secret",
+        credentialMode: "encrypted",
         scopes: [],
       },
-      credentialRef: {
-        provider: "secret_manager",
-        secretName: grokSubscriptionSecretName,
-      },
+      credentialRef: FieldValue.delete(),
       subscription: {
         state: input.action === "connect" ? "connecting" : "disconnecting",
         currentAuthSessionId: sessionId,
@@ -234,7 +215,6 @@ export async function startGrokAuthorization(input: {
       action: input.action,
       status: "starting",
       previousStatus,
-      secretName: grokSubscriptionSecretName,
       verificationUri: null,
       userCode: null,
       accountLabel: null,
@@ -250,7 +230,6 @@ export async function startGrokAuthorization(input: {
       companyId: input.companyId,
       connectionId: grokSubscriptionConnectionId,
       action: input.action,
-      secretName: grokSubscriptionSecretName,
       createdAt: now,
       expiresAt: retainUntil,
     });
@@ -273,7 +252,8 @@ export async function startGrokAuthorization(input: {
     const execution = await input.executeJob({
       action: input.action,
       sessionId,
-      secretName: grokSubscriptionSecretName,
+      companyId: input.companyId,
+      connectionId: grokSubscriptionConnectionId,
     });
     await sessionRef.set({
       operationName: execution.operationName,
@@ -341,7 +321,7 @@ type CallbackEvent = {
   action?: GrokAuthorizationAction;
   verificationUri?: string;
   userCode?: string;
-  secretVersion?: string;
+  credentialRevision?: number;
   accountLabel?: string;
   principalId?: string;
   teamId?: string | null;
@@ -396,8 +376,7 @@ export async function processGrokAuthCallback(input: {
   const companyId = String(route.data()?.companyId || "");
   const connectionId = String(route.data()?.connectionId || "");
   const action = route.data()?.action as GrokAuthorizationAction;
-  const secretName = String(route.data()?.secretName || "");
-  if (!companyId || connectionId !== grokSubscriptionConnectionId || !action || !secretName) {
+  if (!companyId || connectionId !== grokSubscriptionConnectionId || !action) {
     throw new GrokAuthorizationError("Grok auth route is incomplete", 409);
   }
   const sessionRef = database.doc(sessionPath(companyId, event.sessionId));
@@ -411,7 +390,7 @@ export async function processGrokAuthCallback(input: {
       !session.exists
       || !connection.exists
       || session.data()?.action !== action
-      || session.data()?.secretName !== secretName
+      || session.data()?.companyId !== companyId
       || connection.data()?.connectorId !== "grok_subscription"
     ) {
       throw new GrokAuthorizationError("Grok auth tenant route check failed", 409);
@@ -448,16 +427,23 @@ export async function processGrokAuthCallback(input: {
       }, { merge: true });
     } else if (action === "connect") {
       if (event.action !== "connect") throw new GrokAuthorizationError("Grok auth action mismatch", 409);
-      const expectedVersionPrefix = `projects/${projectId}/secrets/${secretName}/versions/`;
       if (
-        !event.secretVersion?.startsWith(expectedVersionPrefix)
-        || !/^\d+$/.test(event.secretVersion.slice(expectedVersionPrefix.length))
+        !Number.isSafeInteger(event.credentialRevision)
+        || (event.credentialRevision as number) < 1
         || typeof event.accountLabel !== "string"
         || event.accountLabel.length > 320
         || typeof event.principalId !== "string"
         || event.principalId.length > 500
       ) {
         throw new GrokAuthorizationError("Grok completion metadata is invalid", 400);
+      }
+      // The worker stores the encrypted credential before it calls back; refuse
+      // to activate a connection whose credential is missing or older.
+      if (
+        typeof connection.data()?.credentialCiphertext !== "string"
+        || Number(connection.data()?.credentialRevision || 0) < (event.credentialRevision as number)
+      ) {
+        throw new GrokAuthorizationError("Grok credential was not stored on the connection", 409);
       }
       transaction.set(sessionRef, {
         status: "completed",
@@ -472,7 +458,7 @@ export async function processGrokAuthCallback(input: {
         providerAccountId: event.principalId,
         accountLabel: event.accountLabel,
         status: "active",
-        credentialRef: { secretName, version: event.secretVersion },
+        credentialRef: FieldValue.delete(),
         subscription: {
           state: "active",
           currentAuthSessionId: event.sessionId,
@@ -496,7 +482,8 @@ export async function processGrokAuthCallback(input: {
       }, { merge: true });
       transaction.set(connectionRef, {
         status: "disconnected",
-        credentialRef: { version: null },
+        credentialRef: FieldValue.delete(),
+        credentialCiphertext: FieldValue.delete(),
         subscription: {
           state: "disconnected",
           currentAuthSessionId: event.sessionId,
@@ -523,4 +510,28 @@ export async function processGrokAuthCallback(input: {
       { merge: false },
     );
   });
+}
+
+/** The decrypted Grok CLI auth.json for a company's active subscription connection. */
+export async function readGrokSubscriptionAuthJson(input: {
+  companyId: string;
+  connectionId: string;
+  credentialKey: string;
+  database?: FirebaseFirestore.Firestore;
+}): Promise<string> {
+  const database = input.database || db;
+  const path = connectionCredentialContext(input.companyId, input.connectionId);
+  const snapshot = await database.doc(path).get();
+  const data = snapshot.data();
+  if (
+    !snapshot.exists
+    || data?.connectorId !== "grok_subscription"
+    || data?.status !== "active"
+    || typeof data.credentialCiphertext !== "string"
+  ) {
+    throw new GrokAuthorizationError("Active Grok subscription credential not found", 409);
+  }
+  const { authJson } = decryptCredentials(data.credentialCiphertext, input.credentialKey, path);
+  if (!authJson) throw new GrokAuthorizationError("Grok subscription credential is incomplete", 409);
+  return authJson;
 }

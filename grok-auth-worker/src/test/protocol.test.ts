@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  accessLatestGrokSecretVersion,
-  addGrokSecretVersion,
-  destroyOtherGrokSecretVersions,
   extractDeviceAuthorization,
   refreshGrokAuthDocument,
   validateGrokAuthDocument,
@@ -60,84 +57,6 @@ test("accepts subscription OAuth auth.json and rejects API-key shaped state", ()
       principal_id: "principal-1",
     },
   }))), /not subscription OAuth/);
-});
-
-test("disconnect destroys superseded versions without reading their payloads", async () => {
-  const requests: string[] = [];
-  const fetcher: typeof fetch = async (url, init) => {
-    requests.push(`${init?.method || "GET"} ${String(url)}`);
-    if (String(url).includes("/versions?")) {
-      return new Response(JSON.stringify({
-        versions: [
-          { name: "projects/224347630361/secrets/grok-subscription-auth/versions/1", state: "ENABLED" },
-          { name: "projects/224347630361/secrets/grok-subscription-auth/versions/2", state: "ENABLED" },
-          { name: "projects/224347630361/secrets/grok-subscription-auth/versions/3", state: "DISABLED" },
-        ],
-      }), { status: 200 });
-    }
-    return new Response("{}", { status: 200 });
-  };
-  const destroyed = await destroyOtherGrokSecretVersions({
-    projectId: "project-1",
-    secretName: "grok-subscription-auth",
-    keepVersion: "projects/project-1/secrets/grok-subscription-auth/versions/2",
-    accessToken: "access-token",
-    fetcher,
-  });
-  // Version 1 is enabled and version 3 was left disabled by an older rotation;
-  // both are billable until destroyed, and neither is the version being kept.
-  assert.equal(destroyed, 2);
-  assert.equal(requests.filter((request) => request.endsWith(":destroy")).length, 2);
-  assert.ok(requests.some((request) => request.includes(
-    "projects/project-1/secrets/grok-subscription-auth/versions/1:destroy",
-  )));
-  assert.ok(requests.some((request) => request.includes(
-    "projects/project-1/secrets/grok-subscription-auth/versions/3:destroy",
-  )));
-  assert.ok(requests.every((request) => !request.includes(":access")));
-});
-
-test("canonicalizes Secret Manager's numeric project version name", async () => {
-  const version = await addGrokSecretVersion({
-    projectId: "project-1",
-    secretName: "grok-subscription-auth",
-    payload: Buffer.from("credential"),
-    accessToken: "access-token",
-    fetcher: async () => new Response(JSON.stringify({
-      name: "projects/224347630361/secrets/grok-subscription-auth/versions/7",
-    }), { status: 200 }),
-  });
-  assert.equal(
-    version,
-    "projects/project-1/secrets/grok-subscription-auth/versions/7",
-  );
-});
-
-test("reads the latest Grok credential without exposing a numeric project route", async () => {
-  const credential = Buffer.from(JSON.stringify({
-    "https://auth.x.ai::client": {
-      auth_mode: "oidc",
-      oidc_issuer: "https://auth.x.ai",
-      oidc_client_id: "client",
-      refresh_token: "refresh-token-value-that-is-long-enough",
-      email: "operator@example.com",
-      principal_id: "principal-1",
-    },
-  }));
-  const latest = await accessLatestGrokSecretVersion({
-    projectId: "project-1",
-    secretName: "grok-subscription-auth",
-    accessToken: "access-token",
-    fetcher: async (url) => {
-      assert.match(String(url), /versions\/latest:access$/);
-      return new Response(JSON.stringify({
-        name: "projects/224347630361/secrets/grok-subscription-auth/versions/8",
-        payload: { data: credential.toString("base64") },
-      }), { status: 200 });
-    },
-  });
-  assert.equal(latest.name, "projects/project-1/secrets/grok-subscription-auth/versions/8");
-  assert.deepEqual(latest.payload, credential);
 });
 
 test("refreshes and preserves a rotating official Grok OIDC credential", async () => {

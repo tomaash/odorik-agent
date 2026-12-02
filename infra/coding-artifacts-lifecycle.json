@@ -1,8 +1,23 @@
 {
   "rule": [
     {
-      "action": { "type": "Delete" },
-      "condition": { "age": 7 }
+      "action": {
+        "type": "Delete"
+      },
+      "condition": {
+        "age": 7
+      }
+    },
+    {
+      "action": {
+        "type": "Delete"
+      },
+      "condition": {
+        "age": 1,
+        "matchesSuffix": [
+          "/grok-auth.json"
+        ]
+      }
     }
   ]
 }

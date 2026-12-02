@@ -28,6 +28,8 @@ export type DispatchSpec = {
     patch: string;
     resultBundle: string;
     publishSpec: string;
+    /** Per-run decrypted Grok credential written by the control plane; absent for older runs. */
+    grokAuth?: string;
   };
   limits: {
     maxSourceBytes: number;
@@ -127,6 +129,9 @@ export function parseDispatchSpec(value: unknown): DispatchSpec {
       patch: safeObject(objects.patch, "objects.patch"),
       resultBundle: safeObject(objects.resultBundle, "objects.resultBundle"),
       publishSpec: safeObject(objects.publishSpec, "objects.publishSpec"),
+      ...(objects.grokAuth === undefined
+        ? {}
+        : { grokAuth: safeObject(objects.grokAuth, "objects.grokAuth") }),
     },
     limits: {
       maxSourceBytes: integer(limits.maxSourceBytes, "limits.maxSourceBytes", 1_024, 8 * 1024 ** 3),

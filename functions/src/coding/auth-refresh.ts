@@ -3,14 +3,12 @@ import { db } from "../firestore.js";
 import { eventDocumentId, safeCodingError, statusIsTerminal } from "./repository.js";
 
 const runPattern = /^coding_[a-f0-9]{32}$/;
-const projectId = process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || "odorik-tx-260720-c58d";
-const secretName = "grok-subscription-auth";
 
 type CodingAuthRefreshEvent = {
   type: "completed" | "failed";
   action: "refresh";
   runId: string;
-  secretVersion?: string;
+  credentialRevision?: number;
   expiresAt?: string | null;
   refreshed?: boolean;
   error?: string;
@@ -34,11 +32,9 @@ function validateEvent(value: unknown): CodingAuthRefreshEvent {
     throw new CodingAuthRefreshError("Invalid coding auth run ID");
   }
   if (event.type === "completed") {
-    const prefix = `projects/${projectId}/secrets/${secretName}/versions/`;
     if (
-      typeof event.secretVersion !== "string"
-      || !event.secretVersion.startsWith(prefix)
-      || !/^\d+$/.test(event.secretVersion.slice(prefix.length))
+      !Number.isSafeInteger(event.credentialRevision)
+      || (event.credentialRevision as number) < 1
       || (event.expiresAt !== null && event.expiresAt !== undefined && (
         typeof event.expiresAt !== "string" || Number.isNaN(Date.parse(event.expiresAt))
       ))
@@ -124,7 +120,7 @@ export async function processCodingAuthRefreshCallback(input: {
       shouldDispatch = true;
       values.error = null;
       values.grokCredential = {
-        secretVersion: event.secretVersion,
+        credentialRevision: event.credentialRevision,
         expiresAt: event.expiresAt || null,
         refreshed: event.refreshed === true,
         preparedAt: now,
@@ -167,7 +163,7 @@ export async function processCodingAuthRefreshCallback(input: {
       } else if (event.type === "completed") {
         transaction.set(connectionRef, {
           status: "active",
-          credentialRef: { secretName, version: event.secretVersion },
+          credentialRef: FieldValue.delete(),
           subscription: {
             ...(connectionData.subscription || {}),
             state: "active",

@@ -40,3 +40,13 @@ test("parseRunSpec rejects malformed run IDs and checksums", () => {
   value.source.sha256 = "not-a-checksum";
   assert.throws(() => parseRunSpec(value), /invalid format/);
 });
+
+test("parseRunSpec accepts an HTTPS per-run Grok credential URL only", () => {
+  const url = "https://storage.example/grok-auth.json?signature=secret";
+  assert.equal(parseRunSpec({ ...validSpec(), grokAuth: { downloadUrl: url } }).grokAuth?.downloadUrl, url);
+  assert.equal(parseRunSpec(validSpec()).grokAuth, undefined);
+  assert.throws(
+    () => parseRunSpec({ ...validSpec(), grokAuth: { downloadUrl: "http://storage.example/a" } }),
+    /must use HTTPS/,
+  );
+});

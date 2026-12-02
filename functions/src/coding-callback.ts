@@ -6,7 +6,7 @@ import {
   processCodingCallback,
   requireKnownCodingPrincipal,
 } from "./coding/callback.js";
-import { queueCodingPublisher } from "./coding/service.js";
+import { discardGrokCredentialForRun, queueCodingPublisher } from "./coding/service.js";
 
 const projectId = "odorik-tx-260720-c58d";
 const callbackAudience = process.env.CODING_CALLBACK_URL
@@ -49,6 +49,18 @@ export const codingCallback = onRequest(
       }
       const principalEmail = await verifyCodingIdentity(request.headers.authorization);
       const result = await processCodingCallback({ body: request.body, principalEmail });
+      // The runner reports in only after it has copied its per-run Grok
+      // credential; a failed dispatch means it never will. Either way the
+      // artifact copy is no longer needed (a 1-day lifecycle rule backs this up).
+      const event = request.body as { status?: unknown };
+      if (principalEmail.includes("runner") || event.status === "failed") {
+        await discardGrokCredentialForRun(result).catch((error) => {
+          console.error("Could not delete the per-run Grok credential", {
+            runId: result.runId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
       if (result.shouldPublish) {
         await queueCodingPublisher({ companyId: result.companyId, runId: result.runId });
       }

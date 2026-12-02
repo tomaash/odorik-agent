@@ -26,13 +26,6 @@ if [[ "$CODING_REGION" != "europe-west1" ]]; then
   exit 1
 fi
 
-ENABLED_AUTH_VERSION="$(gcloud secrets versions list grok-subscription-auth \
-  --filter='state=ENABLED' --limit=1 --format='value(name)' --project="$PROJECT_ID")"
-if [[ -z "$ENABLED_AUTH_VERSION" ]]; then
-  echo "No Grok subscription auth version exists. Run infra/configure-grok-subscription.sh first." >&2
-  exit 1
-fi
-
 IMAGE_TAG="$(date -u +%Y%m%d%H%M%S)"
 CODING_IMAGE="$CODING_REGION-docker.pkg.dev/$PROJECT_ID/$CODING_REPOSITORY/runner:$IMAGE_TAG"
 gcloud builds submit coding-runner --tag="$CODING_IMAGE" --project="$PROJECT_ID"

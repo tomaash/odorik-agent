@@ -1,4 +1,5 @@
-import { chmod, chown, mkdir, writeFile } from "node:fs/promises";
+import { chmod, chown, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireSuccessfulCommand, runCommand, type CommandResult } from "./command.js";
 import { prepareDependencies, type DependencyPreparation } from "./dependencies.js";
@@ -20,6 +21,7 @@ const WORKSPACE_ROOT = process.env.WORKSPACE_ROOT ?? "/workspace";
 const GROK_HOME = process.env.GROK_HOME ?? "/home/grok/.grok";
 const GROK_BINARY = process.env.GROK_BINARY ?? "/usr/local/bin/grok";
 const MAX_RUN_SPEC_BYTES = 1024 * 1024;
+const MAX_GROK_AUTH_BYTES = 1024 * 1024;
 const MAX_GROK_STDOUT_BYTES = 5 * 1024 * 1024;
 export const RUN_DIRECTORY_MODE = 0o770;
 export const INPUT_DIRECTORY_MODE = 0o750;
@@ -226,11 +228,24 @@ export async function runCodingJob(): Promise<void> {
         : {}),
     });
   };
-  await phaseEvent("starting", "Coding runner started");
-
   try {
-    const authSource = process.env.GROK_AUTH_SOURCE ?? "/secrets/grok/auth.json";
-    await prepareGrokSubscriptionAuth(authSource, GROK_HOME);
+    // The control plane hands each run its company's Grok credential through a
+    // short-lived signed URL (deleted once this runner reports in). The mounted
+    // file remains for local runs and older run specs.
+    if (spec.grokAuth) {
+      const authDirectory = await mkdtemp(join(tmpdir(), "erik-grok-auth-"));
+      try {
+        const authPath = join(authDirectory, "auth.json");
+        await downloadToFile(spec.grokAuth.downloadUrl, authPath, MAX_GROK_AUTH_BYTES);
+        await prepareGrokSubscriptionAuth(authPath, GROK_HOME);
+      } finally {
+        await rm(authDirectory, { recursive: true, force: true });
+      }
+    } else {
+      const authSource = process.env.GROK_AUTH_SOURCE ?? "/secrets/grok/auth.json";
+      await prepareGrokSubscriptionAuth(authSource, GROK_HOME);
+    }
+    await phaseEvent("starting", "Coding runner started");
 
     phase = "downloading_source";
     log(runId, phase, "Downloading source bundle");

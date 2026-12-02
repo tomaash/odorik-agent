@@ -17,7 +17,7 @@ import type {
 import type { GitHubPublicationSnapshot } from "./github-recovery.js";
 import {
   createCloudRunGrokAuthJobExecutor,
-  grokSubscriptionSecretName,
+  readGrokSubscriptionAuthJson,
 } from "../connectors/grok-subscription.js";
 import {
   CodingRunError,
@@ -38,14 +38,58 @@ const defaultAuthRefreshExecutor: CodingAuthRefreshExecutor = (input) => (
   defaultGrokAuthJobExecutor({
     action: "refresh",
     sessionId: input.runId,
-    secretName: grokSubscriptionSecretName,
+    companyId: input.companyId,
+    connectionId: input.connectionId,
     callbackUrl: codingAuthCallbackUrl,
   })
 );
 
+/**
+ * Copy the company's decrypted Grok credential to the run's private artifact
+ * object, which the dispatcher signs a short-lived read URL for. The runner
+ * (which executes untrusted repository code) never gets Firestore access or
+ * CONNECTOR_CREDENTIAL_KEY; it only sees this one run-scoped credential, and
+ * the object is deleted as soon as the runner reports in (coding-callback.ts).
+ */
+async function provisionGrokCredentialForRun(input: {
+  companyId: string;
+  run: FirebaseFirestore.DocumentData;
+  credentialKey: string;
+  artifactStore: CodingArtifactStore;
+  database: FirebaseFirestore.Firestore;
+}): Promise<void> {
+  const object = String(input.run.artifacts?.grokAuthObject || "");
+  const connectionId = String(input.run.grok?.connectionId || "");
+  if (!object || !connectionId) {
+    throw new CodingRunError("The coding run has no Grok credential destination", 409);
+  }
+  const authJson = await readGrokSubscriptionAuthJson({
+    companyId: input.companyId,
+    connectionId,
+    credentialKey: input.credentialKey,
+    database: input.database,
+  });
+  await input.artifactStore.putSecretJson(object, authJson);
+}
+
+/** Delete the run's copy of the Grok credential; safe to call repeatedly. */
+export async function discardGrokCredentialForRun(input: {
+  companyId: string;
+  runId: string;
+  artifactStore?: CodingArtifactStore;
+  database?: FirebaseFirestore.Firestore;
+}): Promise<void> {
+  const database = input.database || db;
+  const run = await database.doc(`companies/${input.companyId}/codingRuns/${input.runId}`).get();
+  const object = String(run.data()?.artifacts?.grokAuthObject || "");
+  if (object) await (input.artifactStore || defaultArtifactStore).delete(object);
+}
+
 export async function queueCodingDispatcher(input: {
   companyId: string;
   runId: string;
+  /** CONNECTOR_CREDENTIAL_KEY; required unless a test injects `executeDispatcher`. */
+  credentialKey?: string;
   artifactStore?: CodingArtifactStore;
   executeDispatcher?: CodingDispatcherExecutor;
   database?: FirebaseFirestore.Firestore;
@@ -98,6 +142,17 @@ export async function queueCodingDispatcher(input: {
   });
   if (!claimed) return getCodingRun({ companyId: input.companyId, runId: input.runId, database });
   try {
+    if (input.credentialKey) {
+      await provisionGrokCredentialForRun({
+        companyId: input.companyId,
+        run: initial.data() || {},
+        credentialKey: input.credentialKey,
+        artifactStore,
+        database,
+      });
+    } else if (!input.executeDispatcher) {
+      throw new CodingRunError("CONNECTOR_CREDENTIAL_KEY is required to dispatch a coding run", 500);
+    }
     const dispatchSpecUrl = await artifactStore.signedReadUrl(dispatchObject, 30 * 60 * 1000);
     const execution = await executeDispatcher({ runId: input.runId, dispatchSpecUrl });
     await updateCodingRunState({
@@ -185,7 +240,11 @@ export async function startApprovedCodingRun(input: {
         now: input.now,
       });
     }
-    const execution = await executeAuthRefresh({ runId: created.dispatchSpec.runId });
+    const execution = await executeAuthRefresh({
+      runId: created.dispatchSpec.runId,
+      companyId: input.context.companyId,
+      connectionId: input.action.grok.connectionId,
+    });
     await updateCodingRunState({
       companyId: input.context.companyId,
       runId: created.dispatchSpec.runId,
