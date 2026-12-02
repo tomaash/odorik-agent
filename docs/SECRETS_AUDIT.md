@@ -77,7 +77,7 @@ until `-- --write`.
 
 0. **Prerequisites.** `infra/app-secrets.py bootstrap` then `keys` (13 keys, no
    `MISSING`); `infra/app-secrets.py grant` for `odorik-crm@`, `odorik-api@`,
-   `odorik-processor@`, `erik-coding-dispatcher@`; `infra/bootstrap-grok-auth-worker.sh`
+   `odorik-processor@`, `erik-coding-dispatcher@`; `infra/bootstrap-coding-dispatcher.sh` and `infra/bootstrap-grok-auth-worker.sh` (their deploy scripts grant no IAM)
    (key accessor + `datastore.user` on the `odorik` database); apply
    `infra/coding-artifacts-lifecycle.json` to the coding artifact bucket.
 1. **Drain.** No coding run in flight and no `erik-grok-auth` execution active
