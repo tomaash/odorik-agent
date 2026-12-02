@@ -160,6 +160,11 @@ async function retryingFetch(
   return response as Response;
 }
 
+/** True when the session expires within the five-minute safety window (or has no expiry). */
+export function grokAuthNeedsRefresh(payload: Buffer, now: Date = new Date()): boolean {
+  return refreshIsRequired(authDocument(payload).account, now);
+}
+
 export async function refreshGrokAuthDocument(input: {
   payload: Buffer;
   fetcher?: FetchLike;

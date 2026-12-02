@@ -21,6 +21,9 @@ export type GrokConnectionState = {
   status: string | null;
   credentialCiphertext: string | null;
   credentialRevision: number;
+  /** Refresh lease: which worker execution may call xAI, and until when. */
+  leaseHolder: string | null;
+  leaseExpiresAt: string | null;
 };
 
 export class FirestorePreconditionError extends Error {}
@@ -47,7 +50,10 @@ function documentUrl(location: GrokCredentialLocation): string {
     encodeURIComponent(location.databaseId)}/documents/${connectionDocumentPath(location)}`;
 }
 
-type FirestoreValue = { stringValue?: string; integerValue?: string };
+type FirestoreValue = { stringValue?: string; integerValue?: string; timestampValue?: string };
+
+const credentialMask = ["credentialCiphertext", "credentialRevision"];
+const leaseMask = ["credentialLeaseHolder", "credentialLeaseExpiresAt"];
 
 async function firestoreError(response: Response): Promise<Error> {
   let status = "";
@@ -86,6 +92,8 @@ export async function readGrokConnection(input: GrokCredentialLocation & {
     status: fields.status?.stringValue ?? null,
     credentialCiphertext: fields.credentialCiphertext?.stringValue ?? null,
     credentialRevision: Number.isSafeInteger(revision) && revision > 0 ? revision : 0,
+    leaseHolder: fields.credentialLeaseHolder?.stringValue ?? null,
+    leaseExpiresAt: fields.credentialLeaseExpiresAt?.timestampValue ?? null,
   };
 }
 
@@ -93,11 +101,11 @@ async function patchCredential(input: GrokCredentialLocation & {
   accessToken: string;
   updateTime: string;
   fields: Record<string, FirestoreValue>;
+  mask?: string[];
   fetcher?: FetchLike;
 }): Promise<void> {
   const query = new URLSearchParams();
-  query.append("updateMask.fieldPaths", "credentialCiphertext");
-  query.append("updateMask.fieldPaths", "credentialRevision");
+  for (const field of input.mask || credentialMask) query.append("updateMask.fieldPaths", field);
   query.append("currentDocument.updateTime", input.updateTime);
   const response = await (input.fetcher || fetch)(`${documentUrl(input)}?${query.toString()}`, {
     method: "PATCH",
@@ -183,6 +191,175 @@ export async function withPreconditionRetry<T>(operation: () => Promise<T>, atte
     } catch (error) {
       if (!(error instanceof FirestorePreconditionError) || attempt >= attempts) throw error;
       await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
+    }
+  }
+}
+
+export type RefreshOutcome = {
+  credentialRevision: number;
+  expiresAt: string | null;
+  refreshed: boolean;
+};
+
+export type RefreshDocument = (payload: Buffer) => Promise<{
+  payload: Buffer;
+  refreshed: boolean;
+  account: { expiresAt: string | null };
+}>;
+
+export type RefreshNeeded = (payload: Buffer) => boolean;
+
+const leaseMs = 2 * 60 * 1000;
+
+function leaseActive(state: GrokConnectionState, holder: string, now: number): boolean {
+  return Boolean(
+    state.leaseHolder
+    && state.leaseHolder !== holder
+    && state.leaseExpiresAt
+    && Date.parse(state.leaseExpiresAt) > now,
+  );
+}
+
+/**
+ * Refresh the stored Grok session at most once per call, and never with a
+ * refresh token that has already been spent.
+ *
+ * xAI rotates the refresh token on every refresh, so the one irreversible step
+ * is the xAI call. Everything before it (taking the lease) may be retried
+ * freely; everything after it only ever writes the payload already obtained:
+ *
+ *  1. If the stored session does not need refreshing, return its revision.
+ *  2. Take a short per-connection lease (conditional write). If another
+ *     execution holds a live lease, wait for it and re-read: its stored result
+ *     usually makes a refresh unnecessary.
+ *  3. Call xAI once.
+ *  4. Store the result conditionally. On a concurrent write, re-read: if
+ *     credentialRevision is unchanged the conflict was an unrelated field, so
+ *     write the same refreshed payload against the new updateTime; if it
+ *     advanced, someone else stored a credential, so keep theirs.
+ */
+export async function refreshStoredGrokCredential(input: GrokCredentialLocation & {
+  accessToken: string;
+  credentialKey: string;
+  holder: string;
+  needsRefresh: RefreshNeeded;
+  refresh: RefreshDocument;
+  expiresAtOf: (payload: Buffer) => string | null;
+  fetcher?: FetchLike;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  maxWaitMs?: number;
+}): Promise<RefreshOutcome> {
+  const now = input.now || Date.now;
+  const sleep = input.sleep || ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const read = () => readGrokConnection(input);
+  const fromStored = (state: GrokConnectionState): RefreshOutcome => {
+    const payload = decryptGrokCredential({ ...input, state });
+    try {
+      return { credentialRevision: state.credentialRevision, expiresAt: input.expiresAtOf(payload), refreshed: false };
+    } finally {
+      payload.fill(0);
+    }
+  };
+
+  // 1-2: acquire the lease, or discover that no refresh is needed.
+  const deadline = now() + (input.maxWaitMs ?? leaseMs + 30_000);
+  let state: GrokConnectionState;
+  for (;;) {
+    state = await read();
+    requireGrokConnection(state);
+    const current = decryptGrokCredential({ ...input, state });
+    const needed = input.needsRefresh(current);
+    current.fill(0);
+    if (!needed) return fromStored(state);
+    if (leaseActive(state, input.holder, now())) {
+      if (now() > deadline) throw new Error("Another Grok credential refresh is still holding the lease");
+      await sleep(2_000);
+      continue;
+    }
+    try {
+      await patchCredential({
+        ...input,
+        updateTime: state.updateTime,
+        mask: leaseMask,
+        fields: {
+          credentialLeaseHolder: { stringValue: input.holder },
+          credentialLeaseExpiresAt: { timestampValue: new Date(now() + leaseMs).toISOString() },
+        },
+      });
+    } catch (error) {
+      if (error instanceof FirestorePreconditionError) continue; // nothing spent yet
+      throw error;
+    }
+    state = await read();
+    if (state.leaseHolder !== input.holder) continue;
+    break;
+  }
+
+  // 3: the single xAI call.
+  const basedOn = state.credentialRevision;
+  const current = decryptGrokCredential({ ...input, state });
+  let result: Awaited<ReturnType<RefreshDocument>>;
+  try {
+    result = await input.refresh(current);
+  } catch (error) {
+    current.fill(0);
+    await releaseLease(input, read).catch(() => undefined);
+    throw error;
+  }
+  current.fill(0);
+  if (!result.refreshed) {
+    result.payload.fill(0);
+    await releaseLease(input, read).catch(() => undefined);
+    return fromStored(state);
+  }
+
+  // 4: store exactly this payload; never refresh again.
+  try {
+    const ciphertext = encryptCredentials(
+      { authJson: result.payload.toString("utf8") },
+      input.credentialKey,
+      connectionDocumentPath(input),
+    );
+    for (let attempt = 1; ; attempt += 1) {
+      if (state.credentialRevision !== basedOn) {
+        // Someone else stored a newer credential (e.g. a reconnect); keep it.
+        return fromStored(state);
+      }
+      try {
+        await patchCredential({
+          ...input,
+          updateTime: state.updateTime,
+          mask: [...credentialMask, ...leaseMask],
+          fields: {
+            credentialCiphertext: { stringValue: ciphertext },
+            credentialRevision: { integerValue: String(basedOn + 1) },
+          },
+        });
+        return { credentialRevision: basedOn + 1, expiresAt: result.account.expiresAt, refreshed: true };
+      } catch (error) {
+        if (!(error instanceof FirestorePreconditionError) || attempt >= 20) throw error;
+        await sleep(100 * Math.min(attempt, 10));
+        state = await read();
+      }
+    }
+  } finally {
+    result.payload.fill(0);
+  }
+}
+
+async function releaseLease(
+  input: GrokCredentialLocation & { accessToken: string; holder: string; fetcher?: FetchLike },
+  read: () => Promise<GrokConnectionState>,
+): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const state = await read();
+    if (state.leaseHolder !== input.holder) return;
+    try {
+      await patchCredential({ ...input, updateTime: state.updateTime, mask: leaseMask, fields: {} });
+      return;
+    } catch (error) {
+      if (!(error instanceof FirestorePreconditionError)) throw error;
     }
   }
 }

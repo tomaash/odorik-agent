@@ -37,9 +37,15 @@ For a connect operation it:
    the callback, which refuses to activate a connection whose stored revision is
    older.
 
-A refresh (the per-run OAuth preflight) decrypts the stored session, refreshes
-it when it expires within five minutes, and writes the rotated session back the
-same way. A disconnect deletes the ciphertext. Neither revokes the OAuth grant
+A refresh (the per-run OAuth preflight) decrypts the stored session and, when it
+expires within five minutes, refreshes it **at most once**: xAI rotates the
+refresh token on use, so a second attempt would spend a dead token. It first
+takes a two-minute per-connection lease (`credentialLeaseHolder` /
+`credentialLeaseExpiresAt`); a concurrent execution waits and then reuses the
+stored result. After the xAI call it only ever writes that payload: on a
+conflicting write it re-reads, rewrites the same payload if `credentialRevision`
+is unchanged (the conflict was an unrelated field), or keeps the other writer's
+credential if the revision advanced. A disconnect deletes the ciphertext. Neither revokes the OAuth grant
 at xAI; provider-side revocation remains an operator action.
 
 Raw CLI output and `auth.json` are never logged or sent to Firebase. The

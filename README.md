@@ -98,7 +98,8 @@ let `infra/prune-secret-versions.sh` destroy the superseded version. Credentials
 a client company provides through the app (OAuth tokens, Odorik upload
 passwords, the Grok subscription session) are not secrets in Secret Manager:
 they are encrypted per connection in Firestore with `CONNECTOR_CREDENTIAL_KEY`.
-See [`docs/SECRETS_AUDIT.md`](docs/SECRETS_AUDIT.md).
+See [`docs/SECRETS_AUDIT.md`](docs/SECRETS_AUDIT.md), which also holds the
+required rollout order for this change (legacy services before functions).
 
 With ADC logged into the project, the emulator may also pull secrets from
 Secret Manager. Google connector OAuth on emulators needs

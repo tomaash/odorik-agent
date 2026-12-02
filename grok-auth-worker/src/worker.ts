@@ -3,6 +3,7 @@ import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   extractDeviceAuthorization,
+  grokAuthNeedsRefresh,
   metadataAccessToken,
   postAuthCallback,
   refreshGrokAuthDocument,
@@ -10,8 +11,8 @@ import {
 } from "./protocol.js";
 import {
   clearGrokCredential,
-  decryptGrokCredential,
   readGrokConnection,
+  refreshStoredGrokCredential,
   storeGrokCredential,
   withPreconditionRetry,
   type GrokCredentialLocation,
@@ -162,27 +163,16 @@ async function refresh(environment: WorkerEnvironment): Promise<void> {
   const runId = required(environment, "GROK_AUTH_SESSION_ID");
   const callbackUrl = required(environment, "GROK_AUTH_CALLBACK_URL");
   const accessToken = await metadataAccessToken();
-  const outcome = await withPreconditionRetry(async () => {
-    const state = await readGrokConnection({ ...location, accessToken });
-    const current = decryptGrokCredential({ ...location, credentialKey, state });
-    let refreshedPayload: Buffer | null = null;
-    try {
-      const result = await refreshGrokAuthDocument({ payload: current });
-      refreshedPayload = result.payload;
-      const credentialRevision = result.refreshed
-        ? await storeGrokCredential({
-          ...location,
-          accessToken,
-          credentialKey,
-          state,
-          authJson: result.payload,
-        })
-        : state.credentialRevision;
-      return { credentialRevision, expiresAt: result.account.expiresAt, refreshed: result.refreshed };
-    } finally {
-      current.fill(0);
-      refreshedPayload?.fill(0);
-    }
+  // xAI rotates the refresh token on use: refresh at most once, under a lease,
+  // and never retry the xAI call after a conflicting Firestore write.
+  const outcome = await refreshStoredGrokCredential({
+    ...location,
+    accessToken,
+    credentialKey,
+    holder: environment.CLOUD_RUN_EXECUTION?.trim() || runId,
+    needsRefresh: (payload) => grokAuthNeedsRefresh(payload),
+    refresh: (payload) => refreshGrokAuthDocument({ payload }),
+    expiresAtOf: (payload) => validateGrokAuthDocument(payload).expiresAt,
   });
   if (outcome.credentialRevision < 1) throw new Error("The Grok connection has no credential revision");
   await postAuthCallback({

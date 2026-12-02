@@ -67,6 +67,63 @@ Target state: **two secrets** in this project, `APP_SECRETS` and
 scans every Cloud Run region in every project of the billing account, keeps
 every referenced version and never touches the encryption-key secrets.
 
+### Rollout order (secrets-bundle branch)
+
+The order is forced by who can read what. The old `odorik-ingest` (main's
+`src/connectors/credentials.ts`) reads only v1 envelopes, the new functions write
+v2 from their first deploy, and the new ingest no longer accepts the global
+legacy password. Run migrations from `functions/` with ADC; each one is a dry run
+until `-- --write`.
+
+0. **Prerequisites.** `infra/app-secrets.py bootstrap` then `keys` (13 keys, no
+   `MISSING`); `infra/app-secrets.py grant` for `odorik-crm@`, `odorik-api@`,
+   `odorik-processor@`, `erik-coding-dispatcher@`; `infra/bootstrap-grok-auth-worker.sh`
+   (key accessor + `datastore.user` on the `odorik` database); apply
+   `infra/coding-artifacts-lifecycle.json` to the coding artifact bucket.
+1. **Drain.** No coding run in flight and no `erik-grok-auth` execution active
+   (`gcloud run jobs executions list --job=erik-grok-auth --region=europe-west1`).
+   Runs created before the functions deploy have no `artifacts.grokAuthObject`
+   and cannot be dispatched afterwards, and a run started between steps 4 and 6
+   fails its OAuth preflight and flags the connection for attention. Start no
+   coding runs until step 7.
+2. **`npm run migrate:odorik-legacy-credential -- --write`.** Copies the same
+   username/password onto `companies/explorers/connections/odorik-primary` as a
+   v2 ciphertext. This must precede step 3: the new ingest authenticates the
+   legacy route only from that field, so without it legacy uploads get 401. The
+   old ingest keeps working, because it checks the global secret first. One
+   old reader of that field exists: the "Odorik setup address" admin action in
+   the old functions, which cannot read v2 and fails for the legacy connection
+   until step 4. Verify: "Wrote and verified".
+3. **`infra/deploy.sh`** (new `src/`: reads v1 and v2, APP_SECRETS). Verify
+   `scripts/smoke-test.sh` → 200 with the same pair, a wrong password → 401,
+   dashboard login, a test recording transcribed; `odorik-ingest` mounts only
+   `CONNECTOR_CREDENTIAL_KEY`.
+4. **Merge** (CI deploys `functions:crm`). From here every reader accepts v2.
+   Verify `api` mounts only `APP_SECRETS` and `CONNECTOR_CREDENTIAL_KEY`; smoke
+   chat, a connector token refresh, a GitHub webhook redelivery, a Slack event.
+5. **Jobs:** `infra/deploy-grok-auth-worker.sh`, `infra/deploy-coding-dispatcher.sh`,
+   `infra/deploy-coding-runner.sh`. After this nothing writes
+   `grok-subscription-auth` any more.
+6. **Grok migration.** Confirm again that no `erik-grok-auth` execution is
+   active. Record `gcloud secrets versions list grok-subscription-auth
+   --filter=state=ENABLED` before, run
+   `npm run migrate:grok-subscription-credential -- --write`, record it after:
+   the version must be unchanged (otherwise an old execution rotated the session
+   mid-copy — stop and re-check). Verify "Wrote and verified revision N" and that
+   the owner lock was deleted.
+7. **Smoke a coding run:** `grokCredential.credentialRevision` on the run, the
+   runner starts, `grok-auth.json` is gone from the run's artifact folder after the
+   runner's first callback, a draft PR opens.
+8. **`npm run migrate:credential-envelopes -- --write`** (all readers are new
+   now). Verify `failed: 0`; a second dry run shows `alreadyV2 == scanned`.
+9. **After a few stable days:** `DRY_RUN=1 infra/prune-secret-versions.sh` shows
+   none of the superseded secrets in use; delete `GEMINI_API_KEY DEEPGRAM_API_KEY
+   QDRANT_API_KEY QDRANT_URL RESEND_API_KEY GOOGLE_CONNECTOR_CLIENT_SECRET
+   MICROSOFT_CONNECTOR_CLIENT_SECRET MICROSOFT_TEAMS_BOT_CLIENT_SECRET
+   SLACK_CLIENT_SECRET SLACK_SIGNING_SECRET GITHUB_APP_PRIVATE_KEY
+   GITHUB_WEBHOOK_SECRET dashboard-token odorik-upload-credentials
+   grok-subscription-auth`.
+
 ---
 
 The rest of this document is the history that led here.
