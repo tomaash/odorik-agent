@@ -244,9 +244,10 @@ export async function askCompanyFactAgent(input: {
   });
   const tools = new CompanyFactTools(repository, search);
   const startedAt = Date.now();
+  const model = new GeminiRestAgentModel(input.geminiApiKey);
   const answer = await runFactAgent({
     question: input.question,
-    model: new GeminiRestAgentModel(input.geminiApiKey),
+    model,
     tools,
     priorMessages,
     conversationStateInstruction: input.conversationContext
@@ -318,7 +319,8 @@ export async function askCompanyFactAgent(input: {
     limitations: answer.limitations,
     toolTrace: jsonSafe(answer.toolTrace),
     usage: answer.usage,
-    model: "gemini-3.5-flash-lite",
+    model: model.lastModel,
+    modelAttempts: model.attempts,
     promptVersion: factAgentPromptVersion,
     actorUid: input.actorUid,
     origin,

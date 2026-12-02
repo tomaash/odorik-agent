@@ -1,3 +1,4 @@
+import { primaryAgentModel } from "./agent/gemini.js";
 import { randomBytes } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
 import { TRPCError } from "@trpc/server";
@@ -286,7 +287,7 @@ export const appRouter = router({
         projectId: process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || "odorik-tx-260720-c58d",
         databaseId: "odorik",
         databaseEdition: "Firestore Enterprise",
-        model: "gemini-3.5-flash-lite",
+        model: primaryAgentModel,
       };
     }),
   }),
@@ -1335,7 +1336,7 @@ export const appRouter = router({
 
   assistant: router({
     status: enabledProcedure.query(() => ({
-      model: "gemini-3.5-flash-lite",
+      model: primaryAgentModel,
       promptVersion: factAgentPromptVersion,
       search: qdrantConfigurationFromEnvironment()
         ? "qdrant_hybrid_rrf"

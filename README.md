@@ -199,6 +199,19 @@ npm --prefix functions run eval:live
 
 ---
 
+## Agent model resilience
+
+The company agent uses `gemini-3.1-flash-lite` with the existing Gemini Developer
+API key and endpoint. Transient HTTP/network failures get at most two retries
+with exponential backoff, jitter, and `Retry-After` support, followed by one
+`gemini-3.5-flash-lite` fallback attempt. A 100-second budget spans model calls
+in each agent instance; individual requests time out after at most 25 seconds.
+Repeated failures temporarily bypass that model for at least 30 seconds within
+the warm Functions instance. Authentication and invalid-request errors fail immediately.
+Retries preserve the current tool evidence and do not re-execute tools.
+Agent runs record the final model and model-attempt history; runtime logs contain
+model names, outcomes, and latency without prompts or credentials.
+
 ## Deploy
 
 Pushes to `main` that touch `frontend/`, `functions/`, or Firebase config deploy
