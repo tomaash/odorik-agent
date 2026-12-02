@@ -77,23 +77,24 @@ until `-- --write`.
 
 0. **Prerequisites.** `infra/app-secrets.py bootstrap` then `keys` (13 keys, no
    `MISSING`); `infra/app-secrets.py grant` for `odorik-crm@`, `odorik-api@`,
-   `odorik-processor@`, `erik-coding-dispatcher@`; `infra/bootstrap-coding-dispatcher.sh` and `infra/bootstrap-grok-auth-worker.sh` (their deploy scripts grant no IAM)
-   (key accessor + `datastore.user` on the `odorik` database); apply
+   `odorik-processor@`, `erik-coding-dispatcher@`; apply
    `infra/coding-artifacts-lifecycle.json` to the coding artifact bucket.
 1. **Drain.** No coding run in flight and no `erik-grok-auth` execution active
    (`gcloud run jobs executions list --job=erik-grok-auth --region=europe-west1`).
-   Runs created before the functions deploy have no `artifacts.grokAuthObject`
-   and cannot be dispatched afterwards, and a run started between steps 4 and 6
-   fails its OAuth preflight and flags the connection for attention. Start no
-   coding runs until step 7.
+   (Production had no coding runs at review time; runs created before the
+   functions deploy could not be dispatched afterwards.) A run started between
+   steps 4 and 6 fails its OAuth preflight, so start no coding runs until step 7.
 2. **`npm run migrate:odorik-legacy-credential -- --write`.** Copies the same
-   username/password onto `companies/explorers/connections/odorik-primary` as a
-   v2 ciphertext. This must precede step 3: the new ingest authenticates the
+   username/password onto every `companies/*/connections/odorik-primary`
+   document without a ciphertext (two at review time), as a v2 ciphertext. The
+   old ingest accepted the global pair for that connection ID in any company, so
+   all of them need it. This must precede step 3: the new ingest authenticates the
    legacy route only from that field, so without it legacy uploads get 401. The
    old ingest keeps working, because it checks the global secret first. One
    old reader of that field exists: the "Odorik setup address" admin action in
    the old functions, which cannot read v2 and fails for the legacy connection
-   until step 4. Verify: "Wrote and verified".
+   until step 4. Verify: every target prints "wrote and verified" and the
+   final totals show `skipped: 0`.
 3. **`infra/deploy.sh`** (new `src/`: reads v1 and v2, APP_SECRETS). Verify
    `scripts/smoke-test.sh` → 200 with the same pair, a wrong password → 401,
    dashboard login, a test recording transcribed; `odorik-ingest` mounts only
@@ -101,7 +102,11 @@ until `-- --write`.
 4. **Merge** (CI deploys `functions:crm`). From here every reader accepts v2.
    Verify `api` mounts only `APP_SECRETS` and `CONNECTOR_CREDENTIAL_KEY`; smoke
    chat, a connector token refresh, a GitHub webhook redelivery, a Slack event.
-5. **Jobs:** `infra/deploy-grok-auth-worker.sh`, `infra/deploy-coding-dispatcher.sh`,
+5. **Jobs.** First re-run `infra/bootstrap-coding-dispatcher.sh` (APP_SECRETS
+   accessor for the dispatcher) and `infra/bootstrap-grok-auth-worker.sh` (key
+   accessor + `datastore.user` on the `odorik` database): the deploy scripts
+   grant no IAM. Then
+   `infra/deploy-grok-auth-worker.sh`, `infra/deploy-coding-dispatcher.sh`,
    `infra/deploy-coding-runner.sh`. After this nothing writes
    `grok-subscription-auth` any more.
 6. **Grok migration.** Confirm again that no `erik-grok-auth` execution is
