@@ -382,6 +382,7 @@ export async function completeGoogleWorkspaceAuthorization(input: {
     existingCredential = decryptCredentials(
       existingData.credentialCiphertext,
       input.credentialKey,
+      connection.path,
     ) as GoogleCredential;
   }
   const refreshToken = tokenBody.refresh_token || existingCredential?.refreshToken;
@@ -427,7 +428,7 @@ export async function completeGoogleWorkspaceAuthorization(input: {
       credentialMode: "encrypted",
       scopes: grantedScopes,
     },
-    credentialCiphertext: encryptCredentials(credentials, input.credentialKey),
+    credentialCiphertext: encryptCredentials(credentials, input.credentialKey, connection.path),
     stats: {
       ...(existingData?.stats || {}),
       lastError: grants.missingCapabilityIds.length > 0
@@ -479,6 +480,7 @@ export async function revokeGoogleWorkspaceAuthorization(input: {
   const credentials = decryptCredentials(
     data.credentialCiphertext,
     input.credentialKey,
+    connection.ref.path,
   ) as GoogleCredential;
   const token = credentials.refreshToken || credentials.accessToken;
   return token ? revokeGoogleToken(token) : false;
@@ -552,6 +554,7 @@ export async function authorizedGoogleCapability(
   const credentials = decryptCredentials(
     data.credentialCiphertext,
     input.credentialKey,
+    connection.ref.path,
   ) as GoogleCredential;
   const grantedScopes = new Set(credentials.scope.split(/\s+/).filter(Boolean));
   if (!descriptor.requiredScopes.every((scope) => grantedScopes.has(scope))) {
@@ -593,7 +596,7 @@ export async function authorizedGoogleCapability(
     scope: tokenBody.scope || credentials.scope,
   };
   await connection.ref.set({
-    credentialCiphertext: encryptCredentials(updated, input.credentialKey),
+    credentialCiphertext: encryptCredentials(updated, input.credentialKey, connection.ref.path),
     reauthorizationRequired: false,
     updatedAt: FieldValue.serverTimestamp(),
   }, { merge: true });

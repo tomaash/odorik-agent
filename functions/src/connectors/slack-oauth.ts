@@ -246,7 +246,7 @@ export async function completeSlackAuthorization(input: {
       credentialMode: "encrypted",
       scopes: grantedScopes,
     },
-    credentialCiphertext: encryptCredentials(credentials, input.credentialKey),
+    credentialCiphertext: encryptCredentials(credentials, input.credentialKey, connection.path),
     stats: {
       ...(existingData?.stats || {}),
       lastError: missingScopes.length > 0
@@ -350,6 +350,7 @@ export async function authorizedSlackNotify(input: {
   const credentials = decryptCredentials(
     data.credentialCiphertext,
     input.credentialKey,
+    connection.ref.path,
   ) as SlackCredential;
   const granted = new Set(credentials.scope.split(",").map((s) => s.trim()).filter(Boolean));
   if (!chatNotifyScopes.every((scope) => granted.has(scope))) {
@@ -381,7 +382,11 @@ export async function authorizedSlackDirect(input: {
     || capabilityData?.status !== "active"
     || typeof data.credentialCiphertext !== "string"
   ) throw new SlackNotifyGrantMissingError();
-  const credentials = decryptCredentials(data.credentialCiphertext, input.credentialKey) as SlackCredential;
+  const credentials = decryptCredentials(
+    data.credentialCiphertext,
+    input.credentialKey,
+    connection.ref.path,
+  ) as SlackCredential;
   const granted = new Set(credentials.scope.split(",").map((scope) => scope.trim()).filter(Boolean));
   if (!chatDirectScopes.every((scope) => granted.has(scope)) || !credentials.botToken) {
     throw new SlackNotifyGrantMissingError();
@@ -415,6 +420,7 @@ export async function revokeSlackAuthorization(input: {
   const credentials = decryptCredentials(
     data.credentialCiphertext,
     input.credentialKey,
+    connection.ref.path,
   ) as SlackCredential;
   if (!credentials.botToken) return false;
   try {

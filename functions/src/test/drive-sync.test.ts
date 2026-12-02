@@ -62,7 +62,7 @@ function fixture(folderIds: string[]) {
       refreshToken: "drive-refresh-token",
       expiresAt: "2099-01-01T00:00:00.000Z",
       scope: driveScopes.join(" "),
-    }, credentialKey),
+    }, credentialKey, connectionPath),
     stats: {},
   });
   memory.seed(`${connectionPath}/capabilities/drive`, {

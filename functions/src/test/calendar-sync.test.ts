@@ -29,7 +29,7 @@ test("Calendar reconciliation uses the durable run and resource lease path", asy
       refreshToken: "calendar-refresh-token",
       expiresAt: "2099-01-01T00:00:00.000Z",
       scope: calendarScopes.join(" "),
-    }, credentialKey),
+    }, credentialKey, connectionPath),
     stats: {},
   });
   memory.seed(`${connectionPath}/capabilities/calendar`, {
@@ -123,7 +123,7 @@ test("Calendar expired cursors rebuild atomically, reconcile stale items, and re
       refreshToken: "calendar-refresh-token",
       expiresAt: "2099-01-01T00:00:00.000Z",
       scope: calendarScopes.join(" "),
-    }, credentialKey),
+    }, credentialKey, connectionPath),
     stats: {},
   });
   memory.seed(`${connectionPath}/capabilities/calendar`, {

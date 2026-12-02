@@ -30,7 +30,7 @@ function seedOutlook(memory: MemoryFirestore): void {
       expiresAt: "2099-01-01T00:00:00.000Z",
       accessTokenScopes: "openid profile offline_access User.Read Mail.Read Mail.ReadWrite",
       consentedScopes: "openid profile offline_access User.Read Mail.Read Mail.ReadWrite",
-    }, credentialKey),
+    }, credentialKey, connectionPath),
     stats: {},
   });
   memory.seed(`${connectionPath}/capabilities/mail`, {

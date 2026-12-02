@@ -49,7 +49,6 @@ import {
   listActionApprovals,
   rejectAction,
 } from "./approvals/repository.js";
-import { encryptCredentials } from "./connectors/credentials.js";
 import { normalizeInvitationEmail } from "./invitation-token.js";
 import {
   createOdorikConnection,
@@ -1091,14 +1090,11 @@ export const appRouter = router({
       .mutation(async ({ ctx }) => {
         const username = `odorik-${randomBytes(5).toString("hex")}`;
         const password = randomBytes(24).toString("base64url");
-        const credentialCiphertext = encryptCredentials({
-          username,
-          password,
-        }, connectorCredentialKey.value());
         const connection = await createOdorikConnection({
           companyId: ctx.companyId,
           displayName: "Odorik",
-          credentialCiphertext,
+          credentials: { username, password },
+          credentialKey: connectorCredentialKey.value(),
           usernameHint: username.slice(0, 10),
           createdBy: ctx.uid,
           numbers: [],

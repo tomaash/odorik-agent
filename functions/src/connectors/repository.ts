@@ -6,7 +6,7 @@ import {
   connectorCatalog,
   microsoft365Capabilities,
 } from "./registry.js";
-import { decryptCredentials } from "./credentials.js";
+import { decryptCredentials, encryptCredentials } from "./credentials.js";
 import { githubInstallationRoutingPath } from "./github.js";
 import {
   connectorSyncPublicState,
@@ -347,7 +347,8 @@ export async function createOdorikConnection(input: {
   companyId: string;
   displayName: string;
   accountLabel?: string;
-  credentialCiphertext: string;
+  credentials: { username: string; password: string };
+  credentialKey: string;
   usernameHint: string;
   createdBy: string;
   numbers: string[];
@@ -371,7 +372,7 @@ export async function createOdorikConnection(input: {
       credentialMode: "encrypted",
       usernameHint: input.usernameHint,
     },
-    credentialCiphertext: input.credentialCiphertext,
+    credentialCiphertext: encryptCredentials(input.credentials, input.credentialKey, connectionRef.path),
     stats: { itemCount: 0, lastError: null },
     createdBy: input.createdBy,
     createdAt: now,
@@ -415,7 +416,11 @@ export async function getOdorikSetupDestination(input: {
   ) {
     throw new Error("Odorik setup address is not available for this connection");
   }
-  const credentials = decryptCredentials(data.credentialCiphertext, input.credentialKey);
+  const credentials = decryptCredentials(
+    data.credentialCiphertext,
+    input.credentialKey,
+    connection.ref.path,
+  );
   if (!credentials.username || !credentials.password) {
     throw new Error("Odorik setup credentials are incomplete");
   }
@@ -1264,9 +1269,10 @@ export async function migrateLegacyOdorik(companyId: string, actorUid: string): 
       providerId: "odorik",
       displayName: "Primary Odorik account",
       status: "active",
+      // credentialMode is left alone: the upload credential lives encrypted on
+      // this document (migrate-odorik-legacy-credential), not in a global secret.
       auth: {
         kind: "basic_upload",
-        credentialMode: "legacy_secret",
       },
       stats: {
         itemCount: calls.size,

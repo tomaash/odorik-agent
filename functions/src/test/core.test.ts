@@ -1,8 +1,17 @@
+import { createCipheriv, randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { callContactId, shouldProcessCallUpdate } from "../calls.js";
 import { normalizePhone } from "../phone.js";
-import { decryptCredentials, encryptCredentials } from "../connectors/credentials.js";
+import {
+  connectionCredentialContext,
+  credentialEnvelopeVersion,
+  credentialKeyId,
+  credentialNeedsReencryption,
+  decryptCredentials,
+  encryptCredentials,
+  reencryptCredentials,
+} from "../connectors/credentials.js";
 import {
   googleAuthorizationLifetimeMs,
   revokeGoogleToken,
@@ -110,13 +119,71 @@ test("processes only completion transitions and explicit backfills", () => {
 
 test("encrypts connector credentials with authenticated encryption", () => {
   const key = Buffer.alloc(32, 7).toString("base64");
-  const encrypted = encryptCredentials({ username: "line-a", password: "secret-value" }, key);
+  const context = "companies/acme/connections/odorik-1";
+  const encrypted = encryptCredentials({ username: "line-a", password: "secret-value" }, key, context);
   assert.notEqual(encrypted.includes("secret-value"), true);
-  assert.deepEqual(decryptCredentials(encrypted, key), {
+  assert.equal(credentialEnvelopeVersion(encrypted), 2);
+  const envelope = JSON.parse(Buffer.from(encrypted, "base64url").toString("utf8"));
+  assert.equal(envelope.kid, credentialKeyId(key));
+  assert.equal(credentialNeedsReencryption(encrypted, key), false);
+  assert.deepEqual(decryptCredentials(encrypted, key, context), {
     username: "line-a",
     password: "secret-value",
   });
-  assert.throws(() => decryptCredentials(`${encrypted.slice(0, -2)}xx`, key));
+  assert.throws(() => decryptCredentials(`${encrypted.slice(0, -2)}xx`, key, context));
+});
+
+test("a v2 credential is bound to the document that stores it", () => {
+  const key = Buffer.alloc(32, 7).toString("base64");
+  const encrypted = encryptCredentials(
+    { username: "line-a", password: "secret-value" },
+    key,
+    connectionCredentialContext("acme", "odorik-1"),
+  );
+  assert.throws(
+    () => decryptCredentials(encrypted, key, connectionCredentialContext("other", "odorik-1")),
+    /wrong document context/,
+  );
+  assert.throws(
+    () => decryptCredentials(encrypted, key, connectionCredentialContext("acme", "odorik-2")),
+    /wrong document context/,
+  );
+  assert.throws(() => encryptCredentials({ a: "b" }, key, ""), /context/);
+});
+
+test("a v2 credential names its key and rejects a different one clearly", () => {
+  const key = Buffer.alloc(32, 7).toString("base64");
+  const otherKey = Buffer.alloc(32, 9).toString("base64");
+  const context = "companies/acme/connections/odorik-1";
+  const encrypted = encryptCredentials({ a: "b" }, key, context);
+  assert.notEqual(credentialKeyId(key), credentialKeyId(otherKey));
+  assert.throws(() => decryptCredentials(encrypted, otherKey, context), /different key/);
+  assert.equal(credentialNeedsReencryption(encrypted, otherKey), true);
+});
+
+test("legacy v1 credentials still decrypt under any context and re-encrypt to v2", () => {
+  const key = Buffer.alloc(32, 7).toString("base64");
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "base64"), iv);
+  const ciphertext = Buffer.concat([
+    cipher.update(JSON.stringify({ username: "legacy", password: "pw" }), "utf8"),
+    cipher.final(),
+  ]);
+  const v1 = Buffer.from(JSON.stringify({
+    v: 1,
+    alg: "A256GCM",
+    iv: iv.toString("base64url"),
+    tag: cipher.getAuthTag().toString("base64url"),
+    ciphertext: ciphertext.toString("base64url"),
+  })).toString("base64url");
+  const context = "companies/acme/connections/odorik-1";
+  assert.equal(credentialEnvelopeVersion(v1), 1);
+  assert.equal(credentialNeedsReencryption(v1, key), true);
+  assert.deepEqual(decryptCredentials(v1, key, context), { username: "legacy", password: "pw" });
+  const v2 = reencryptCredentials(v1, key, context);
+  assert.equal(credentialEnvelopeVersion(v2), 2);
+  assert.deepEqual(decryptCredentials(v2, key, context), { username: "legacy", password: "pw" });
+  assert.throws(() => decryptCredentials(v2, key, "companies/x/connections/odorik-1"));
 });
 
 test("keeps Google authorization state alive for a manual consent handoff", () => {

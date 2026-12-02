@@ -32,7 +32,7 @@ function seedConnection(memory: MemoryFirestore): void {
       expiresAt: "2099-01-01T00:00:00.000Z",
       accessTokenScopes: "openid profile offline_access User.Read Calendars.Read",
       consentedScopes: "openid profile offline_access User.Read Calendars.Read",
-    }, credentialKey),
+    }, credentialKey, connectionPath),
     stats: {},
   });
   memory.seed(`${connectionPath}/capabilities/calendar`, {

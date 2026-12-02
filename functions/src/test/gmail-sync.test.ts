@@ -87,7 +87,7 @@ function seedMailConnection(memory: MemoryFirestore, input: {
       refreshToken: "gmail-refresh-token",
       expiresAt: "2099-01-01T00:00:00.000Z",
       scope: mailScopes.join(" "),
-    }, credentialKey),
+    }, credentialKey, connectionPath),
     stats: {},
   });
   memory.seed(`${connectionPath}/capabilities/mail`, {

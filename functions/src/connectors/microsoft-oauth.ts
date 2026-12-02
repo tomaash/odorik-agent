@@ -286,7 +286,8 @@ export async function createMicrosoftAuthorization(input: {
   const nonce = randomBytes(32).toString("base64url");
   const now = Timestamp.now();
   const redirectUri = microsoftOAuthRedirectUri(input.returnOrigin);
-  await database.doc(`oauthStates/${sha256Hex(state)}`).set({
+  const stateDocument = database.doc(`oauthStates/${sha256Hex(state)}`);
+  await stateDocument.set({
     companyId: input.companyId,
     provider: "microsoft_365",
     requestedCapabilityIds: capabilityIds,
@@ -296,7 +297,7 @@ export async function createMicrosoftAuthorization(input: {
     displayName: input.displayName,
     redirectUri,
     returnUrl: microsoftOAuthReturnUrl(input.returnOrigin),
-    pkceCiphertext: encryptCredentials({ verifier, nonce }, input.credentialKey),
+    pkceCiphertext: encryptCredentials({ verifier, nonce }, input.credentialKey, stateDocument.path),
     createdAt: now,
     expiresAt: Timestamp.fromMillis(now.toMillis() + microsoftAuthorizationLifetimeMs),
   });
@@ -403,7 +404,7 @@ export async function completeMicrosoftAuthorization(input: {
   ) {
     throw new Error("The Microsoft authorization request is invalid or expired");
   }
-  const pkce = decryptCredentials(stateData.pkceCiphertext, input.credentialKey);
+  const pkce = decryptCredentials(stateData.pkceCiphertext, input.credentialKey, stateRef.path);
   if (!pkce.verifier || !pkce.nonce) {
     throw new Error("The Microsoft PKCE authorization state is incomplete");
   }
@@ -486,6 +487,7 @@ export async function completeMicrosoftAuthorization(input: {
     existingCredential = decryptCredentials(
       existingData.credentialCiphertext,
       input.credentialKey,
+      connection.path,
     ) as MicrosoftCredential;
   }
   const refreshToken = tokenBody.refresh_token || existingCredential?.refreshToken;
@@ -552,7 +554,7 @@ export async function completeMicrosoftAuthorization(input: {
       credentialMode: "encrypted",
       scopes: consentedScopes,
     },
-    credentialCiphertext: encryptCredentials(credential, input.credentialKey),
+    credentialCiphertext: encryptCredentials(credential, input.credentialKey, connection.path),
     credentialRevision: Number(existingData?.credentialRevision || 0) + 1,
     stats: {
       ...(existingData?.stats || {}),
@@ -720,6 +722,7 @@ async function refreshMicrosoftCredential(input: {
   const credential = decryptCredentials(
     data.credentialCiphertext,
     input.credentialKey,
+    connection.ref.path,
   ) as MicrosoftCredential;
   const requiredScopes = input.requiredScopes || [];
   if (
@@ -784,7 +787,7 @@ async function refreshMicrosoftCredential(input: {
       || Number(current.data()?.credentialRevision || 0) !== Number(data.credentialRevision || 0)
     ) return;
     transaction.set(connection.ref, {
-      credentialCiphertext: encryptCredentials(updated, input.credentialKey),
+      credentialCiphertext: encryptCredentials(updated, input.credentialKey, connection.ref.path),
       credentialRevision: Number(data.credentialRevision || 0) + 1,
       reauthorizationRequired: false,
       status: "active",

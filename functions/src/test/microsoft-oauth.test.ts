@@ -348,6 +348,7 @@ test("health refresh atomically replaces the Microsoft refresh token and verifie
   const credential = decryptCredentials(
     String(connection?.credentialCiphertext),
     credentialKey,
+    `companies/${companyId}/connections/${identity.connectionId}`,
   ) as MicrosoftCredential;
   assert.equal(credential.refreshToken, "refresh-new");
   assert.equal(credential.accessToken, "access-rotated");
