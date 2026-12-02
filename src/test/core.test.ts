@@ -138,3 +138,26 @@ test("maps each Odorik line to a stable selectable resource", () => {
     odorikStoredCallId("third-account", "call-1"),
   );
 });
+
+test("legacy services read v1 and v2 connector credentials bound to their document", async () => {
+  const { createCipheriv, randomBytes } = await import("node:crypto");
+  const {
+    connectionCredentialContext,
+    decryptCredentials,
+    encryptCredentials,
+  } = await import("../connectors/credentials.js");
+  const key = Buffer.alloc(32, 3).toString("base64");
+  const context = connectionCredentialContext("explorers", "odorik-primary");
+  const v2 = encryptCredentials({ username: "u", password: "p" }, key, context);
+  assert.deepEqual(decryptCredentials(v2, key, context), { username: "u", password: "p" });
+  assert.throws(() => decryptCredentials(v2, key, connectionCredentialContext("other", "odorik-primary")));
+
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "base64"), iv);
+  const body = Buffer.concat([cipher.update('{"username":"a","password":"b"}', "utf8"), cipher.final()]);
+  const v1 = Buffer.from(JSON.stringify({
+    v: 1, alg: "A256GCM", iv: iv.toString("base64url"),
+    tag: cipher.getAuthTag().toString("base64url"), ciphertext: body.toString("base64url"),
+  })).toString("base64url");
+  assert.deepEqual(decryptCredentials(v1, key, context), { username: "a", password: "b" });
+});

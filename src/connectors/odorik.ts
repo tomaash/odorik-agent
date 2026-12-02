@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { FieldValue, Timestamp } from "@google-cloud/firestore";
 import { parseBasicAuth, secureEquals } from "../auth.js";
 import { db } from "../firestore.js";
+import { connectionCredentialContext, decryptCredentials } from "./credentials.js";
 
 export const legacyCompanyId = "explorers";
 export const legacyConnectionId =
@@ -53,41 +54,25 @@ export function odorikStoredCallId(connectionId: string, externalCallId: string)
   return `odorik_${hash(`${connectionId}:${externalCallId}`).slice(0, 32)}`;
 }
 
+// Every Odorik upload, including the legacy `/odorik/recordings` route for
+// `legacyCompanyId`/`legacyConnectionId`, authenticates against the encrypted
+// credential stored on its connection document. The former global
+// `odorik-upload-credentials` secret was copied onto the legacy connection by
+// functions/src/migrate-odorik-legacy-credential.ts.
 export async function authorizeOdorikUpload(input: {
   companyId: string;
   connectionId: string;
   authorization: string | undefined;
-  legacyUsername: string | undefined;
-  legacyPassword: string | undefined;
-}): Promise<{
-  connectionId: string;
-  credentialMode: "encrypted" | "legacy_secret";
-}> {
+}): Promise<{ connectionId: string; credentialMode: "encrypted" }> {
   const credentials = parseBasicAuth(input.authorization);
   if (!credentials) throw new Error("Unauthorized");
 
-  if (input.connectionId === legacyConnectionId && input.legacyUsername && input.legacyPassword) {
-    const connection = await db().doc(
-      `companies/${input.companyId}/connections/${input.connectionId}`,
-    ).get();
-    if (connection.exists && connection.data()?.status === "disconnected") {
-      throw new Error("Unauthorized");
-    }
-    if (
-      secureEquals(credentials.username, input.legacyUsername)
-      && secureEquals(credentials.password, input.legacyPassword)
-    ) {
-      return { connectionId: input.connectionId, credentialMode: "legacy_secret" };
-    }
-  }
-
-  const snapshot = await db().doc(
-    `companies/${input.companyId}/connections/${input.connectionId}`,
-  ).get();
+  const path = connectionCredentialContext(input.companyId, input.connectionId);
+  const snapshot = await db().doc(path).get();
   const connection = snapshot.data();
   if (
     !snapshot.exists
-    || connection?.adapterId !== "odorik"
+    || (connection?.adapterId !== "odorik" && connection?.connectorId !== "odorik")
     || connection?.status !== "active"
     || typeof connection.credentialCiphertext !== "string"
   ) {
@@ -95,8 +80,7 @@ export async function authorizeOdorikUpload(input: {
   }
   const key = process.env.CONNECTOR_CREDENTIAL_KEY?.trim();
   if (!key) throw new Error("Connector credential key is not configured");
-  const { decryptCredentials } = await import("./credentials.js");
-  const decrypted = decryptCredentials(connection.credentialCiphertext, key);
+  const decrypted = decryptCredentials(connection.credentialCiphertext, key, path);
   if (
     !decrypted.username
     || !decrypted.password
@@ -146,9 +130,7 @@ export async function observeOdorikResource(input: {
     status: "active",
     auth: {
       kind: "basic_upload",
-      credentialMode: input.connectionId === legacyConnectionId
-        ? "legacy_secret"
-        : "encrypted",
+      credentialMode: "encrypted",
     },
     stats: {
       lastObservedAt: now,
